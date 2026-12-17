@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 记 applyInsets 第一次记录的基准内边距，重复调用不再叠加 -->
+    <item name="tag_insets_base" type="id" />
+</resources>

@@ -1,0 +1,84 @@
+package com.dudu.reader.ui;
+
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.util.TypedValue;
+import android.widget.Button;
+
+import com.dudu.reader.data.Theme;
+import com.google.android.material.button.MaterialButton;
+
+/**
+ * 把默认 Material 按钮刷成与当前主题协调的圆角胶囊按钮。
+ *
+ * @author AI-Generated
+ */
+public final class PillButton {
+
+    /** 胶囊圆角，与设置面板里的选项胶囊一致 */
+    private static final int RADIUS_DP = 18;
+    /** 按钮左右内边距 */
+    private static final int PAD_H_DP = 12;
+    /** 按钮上下内边距 */
+    private static final int PAD_V_DP = 6;
+    /** 描边宽度 */
+    private static final int STROKE_DP = 1;
+    /** 不可用态透明度 */
+    private static final float DISABLED_ALPHA = 0.45f;
+    /** 文字字号 */
+    private static final int TEXT_SP = 12;
+
+    private PillButton() {
+    }
+
+    /**
+     * 按主题配色刷一个胶囊按钮。
+     *
+     * @param btn       目标按钮
+     * @param palette   当前主题配色
+     * @param isSolid   是否实心（选中或主操作，其余为描边）
+     * @param isEnabled 是否可用
+     */
+    public static void style(Button btn, Theme.Palette palette, boolean isSolid, boolean isEnabled) {
+        if (btn == null || palette == null) {
+            return;
+        }
+        float density = btn.getResources().getDisplayMetrics().density;
+        int radius = Math.round(RADIUS_DP * density);
+        int padH = Math.round(PAD_H_DP * density);
+        int padV = Math.round(PAD_V_DP * density);
+        int fill = isSolid ? palette.mFg : Theme.mix(palette.mFg, palette.mBg, 0.05f);
+        int textColor = isSolid ? palette.mBg : palette.mFg;
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_SP);
+        btn.setTextColor(textColor);
+        btn.setAllCaps(false);
+        if (btn instanceof MaterialButton) {
+            MaterialButton material = (MaterialButton) btn;
+            material.setCornerRadius(radius);
+            material.setBackgroundTintList(ColorStateList.valueOf(fill));
+            material.setStrokeWidth(isSolid ? 0 : Math.max(1, Math.round(STROKE_DP * density)));
+            material.setStrokeColor(ColorStateList.valueOf(palette.mBorder));
+            material.setRippleColor(ColorStateList.valueOf(Theme.mix(palette.mFg, palette.mBg, 0.2f)));
+            material.setInsetTop(0);
+            material.setInsetBottom(0);
+            material.setElevation(0f);
+            material.setStateListAnimator(null);
+        } else {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(radius);
+            bg.setColor(fill);
+            if (!isSolid) {
+                bg.setStroke(Math.max(1, Math.round(STROKE_DP * density)), palette.mBorder);
+            }
+            btn.setBackground(bg);
+        }
+        // 内边距放在 inset 归零之后设，免得被 MaterialButton 的 inset 调整覆盖
+        btn.setPadding(padH, padV, padH, padV);
+        btn.setMinWidth(0);
+        btn.setMinHeight(0);
+        btn.setMinimumWidth(0);
+        btn.setMinimumHeight(0);
+        btn.setEnabled(isEnabled);
+        btn.setAlpha(isEnabled ? 1f : DISABLED_ALPHA);
+    }
+}

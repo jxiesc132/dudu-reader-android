@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/dialogSubLabel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="拼音"
+        android:textSize="13sp"
+        android:textColor="#8B7E6B" />
+
+    <EditText
+        android:id="@+id/pinyinInput"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:inputType="text"
+        android:textSize="15sp"
+        android:hint="如 xíng" />
+
+    <TextView
+        android:id="@+id/dialogSubLabel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="释义"
+        android:textSize="13sp"
+        android:textColor="#8B7E6B" />
+
+    <EditText
+        android:id="@+id/defInput"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:inputType="textMultiLine"
+        android:minLines="3"
+        android:gravity="top"
+        android:textSize="15sp"
+        android:hint="自己写一句记得住的释义" />
+</LinearLayout>

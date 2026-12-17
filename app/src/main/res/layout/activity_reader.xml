@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/readerRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F6F0E2">
+
+    <!-- 正文：铺满整屏（含状态栏区域），顶栏与底栏悬浮在上面，不占正文高度 -->
+    <com.dudu.reader.ui.RubyTextView
+        android:id="@+id/contentView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:paddingLeft="20dp"
+        android:paddingRight="20dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="6dp" />
+
+    <!-- 顶部工具条：默认隐藏，点屏幕中部从上方滑出；章节标题可点开目录 -->
+    <LinearLayout
+        android:id="@+id/topBar"
+        android:orientation="horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:padding="4dp"
+        android:background="#EFE8D8"
+        android:elevation="6dp"
+        android:visibility="gone"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/chapterLabel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textSize="13sp"
+            android:textColor="#8A8578"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:clickable="true"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="10dp" />
+
+        <Button
+            android:id="@+id/bookmarkBtn"
+            android:text="@string/bookmark"
+            android:textSize="12sp"
+            android:minWidth="0dp"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:layout_marginStart="4dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <Button
+            android:id="@+id/speakBtn"
+            android:text="@string/speak"
+            android:textSize="12sp"
+            android:minWidth="0dp"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:layout_marginStart="4dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <Button
+            android:id="@+id/settingsBtn"
+            android:text="@string/settings"
+            android:textSize="12sp"
+            android:minWidth="0dp"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:layout_marginStart="4dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
+
+    <!-- 底部信息行：左时间、中页码、右电量，悬浮，点它也能呼出顶栏 -->
+    <LinearLayout
+        android:id="@+id/bottomBar"
+        android:orientation="horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="28dp"
+        android:layout_gravity="bottom"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp"
+        android:background="@android:color/transparent"
+        android:gravity="center_vertical"
+        android:clickable="true">
+
+        <TextView
+            android:id="@+id/timeLabel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="start|center_vertical"
+            android:paddingLeft="20dp"
+            android:singleLine="true"
+            android:textSize="12sp"
+            android:textColor="#8A8578" />
+
+        <TextView
+            android:id="@+id/pageLabel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:singleLine="true"
+            android:textSize="12sp"
+            android:textColor="#8A8578" />
+
+        <TextView
+            android:id="@+id/batteryLabel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="end|center_vertical"
+            android:paddingRight="20dp"
+            android:singleLine="true"
+            android:textSize="12sp"
+            android:textColor="#8A8578" />
+    </LinearLayout>
+</FrameLayout>

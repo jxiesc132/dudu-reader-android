@@ -1,0 +1,20 @@
+# ---- 构建产物 ----
+.gradle/
+build/
+*.apk
+
+# ---- 本机私有配置 ----
+local.properties
+.idea/
+*.iml
+.vscode/
+
+# ---- AI 工作区元数据（本地会话记忆，不属于项目源码）----
+.workbuddy/
+
+# ---- 系统与编辑器杂项 ----
+.DS_Store
+Thumbs.db
+*.log
+*.swp
+*~

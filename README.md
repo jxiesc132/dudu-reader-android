@@ -1,0 +1,88 @@
+# 嘟嘟阅读 · 安卓版
+
+由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
+
+## 当前状态（v1.0 完整版，2026-12-17）
+
+`bash tools/check.sh` 全绿（10 套 / 2474 条断言，失败 0），APK 已装真机验证（HONOR 300 Pro / Android 14）。
+
+**阅读**
+- 注音引擎：四档注音（不注/低频/高频/全注）、多音字定音、同字去重、手动改读音、run-length
+- 排版分页：按字号/行距/缩进/拼音档实时重排；点左侧前翻、右侧后翻、中部呼顶栏，支持平推与翻卷两种翻页动画
+- 标题判定：`第N章 标题？` 带句末标点也识别（`TextParser` 与小程序 `toc-parser.js` 规则一致）
+- 目录分页：每页 50 章，可翻页、跳页、输入章号直达
+- 页脚：`n/m · 百分比` + 时间 + 电量（可关）
+- 顶栏自动隐藏：点中部呼出，3 秒无操作自动收起；设置里可关掉改为常驻
+- 主题：羊皮纸 / 护眼绿 / 复古棕 / 夜间 + 自定义前景/背景/强调色，全界面统一
+- 字库：系统默认 / 导入 TTF / 删除字体
+- 书签：长按书签按钮加/删当前页；点书签按钮打开书签列表
+- 生字本：长按正文单字查释义、改读音、加入生字本；生字本页可筛选、清除已学会
+- 书架：导入（TXT/EPUB/DOCX/MOBI/AZW3）、查重、进度、最近阅读排序、删除清理
+
+**朗读（特色功能）**
+- sherpa-onnx + ZipVoice-Distill INT8 端侧克隆朗读（模型首次使用时下载，不进 APK）
+- 内置男女声各一个（`default_female.wav` / `default_male.wav`），不可删除
+- 录 12 秒参考音克隆自己的音色，可删除；`no_backup/tts/voices/` 存 wav
+- 跨页/跨章连续朗读：一句读完提前合成下一句，自动翻页不断句
+- 断句：按标点 + 注音音素走 `SpeechCursor`，多音字由 App 注音引擎接管
+
+## 环境（2026-12-02 搭建，免管理员权限）
+
+| 组件 | 位置 | 版本 |
+|---|---|---|
+| Android Studio | `D:/AndroidStudio/bin/studio64.exe` | 2026.2.2.11 Rabbit 2 |
+| Android SDK | `D:/AndroidSdk` | Platform 34 + Build Tools 34 + Platform-Tools |
+| Gradle | `D:/AndroidDev/gradle-8.7` | 8.7（wrapper 已生成） |
+| JDK | 系统已有 | 17.0.10 |
+
+关键点：
+- 项目路径含中文，`gradle.properties` 加了 `android.overridePathCheck=true`。
+- AGP 8.x 要求 `app/build.gradle` 显式写 `namespace 'com.dudu.reader'`。
+- `~/.gradle/init.gradle` 把仓库指向国内镜像。
+- wrapper 的 distributionUrl 指向本地 `file:///D:/workbuddy/_installers/gradle-8.7-bin.zip`。
+
+## 构建 APK
+
+```bash
+bash tools/build-apk.sh
+```
+
+产物：`app/build/outputs/apk/debug/app-debug.apk`（约 84 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
+装到手机：`adb install -r app/build/outputs/apk/debug/app-debug.apk`（荣耀机型需在手机上点「继续安装」+ 指纹确认）。
+也可双击 `D:/AndroidStudio/bin/studio64.exe` 打开 IDE。
+
+## 自检（不需要 Android SDK）
+
+```bash
+bash tools/check.sh
+```
+
+| 套件 | 条数 |
+|---|---|
+| 注音差分（Java vs 小程序 JS） | 120 |
+| 排版差分 | 711 |
+| 渲染合成 | 200 |
+| 书架与解析 | 48 |
+| 书签与生字本 | 36 |
+| 多格式解析 | 23 |
+| MOBI 解析差分 | 42 |
+| 朗读管线 | 100 |
+| 朗读并发 | 28 |
+| 翻页几何 | 1166 |
+
+真实书籍差分不在默认流程里，手动跑：`node tools/diff-books.js "D:/workbuddy/小程序/测试书"`。
+
+## 目录结构
+
+```
+app/src/main/assets/pinyin/   拼音数据（由 tools/export-dict.js 从小程序导出）
+app/src/main/assets/dict/     内置释义表（由 tools/export-defs.js 导出）
+app/src/main/assets/voice/    内置男女声参考音频
+app/src/main/java/com/dudu/reader/
+    data/      拼音数据、注音引擎、设置、主题（纯 Java）
+    service/   书架、解析（TXT/EPUB/DOCX/MOBI/AZW3）、分页、书签、生字本（纯 Java）
+    tts/       sherpa-onnx 朗读、克隆音色、连续朗读
+    ui/        Activity 与自定义 View
+app/libs/      sherpa-onnx-2.0.4.aar（本地引入，Maven Central 无此坐标）
+tools/         数据导出、差分测试、自检脚本
+```

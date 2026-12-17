@@ -1,0 +1,234 @@
+package com.dudu.reader.data;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/**
+ * 阅读设置：字号、注音档、段首缩进、同字一页只注一次、行距、主题、翻页动画、字体。
+ * 存 SharedPreferences，跨会话保留。
+ *
+ * 主题配色：预设走 themeKey；用户自己调过前景色 / 背景色后，customFg / customBg 生效，
+ * 此时 themeKey 保留最后选的预设（「恢复预设」时回到它）。
+ *
+ * @author AI-Generated
+ */
+public class ReaderSettings {
+
+    private static final String PREFS = "dudu_reader_settings";
+    private static final String KEY_FONT_SIZE = "fontSize";
+    private static final String KEY_PY_LEVEL = "pyLevel";
+    private static final String KEY_INDENT = "paragraphIndent";
+    private static final String KEY_ONCE = "oncePerPage";
+    private static final String KEY_LINE_HEIGHT = "lineHeight";
+    private static final String KEY_THEME = "theme";
+    private static final String KEY_PAGE_ANIM = "pageAnim";
+    private static final String KEY_FONT_FAMILY = "fontFamily";
+    private static final String KEY_CUSTOM_BG = "customBg";
+    private static final String KEY_CUSTOM_FG = "customFg";
+    private static final String KEY_VOICE_ID = "voiceId";
+    private static final String KEY_FULLSCREEN = "fullscreen";
+    private static final String KEY_TOP_BAR_AUTO_HIDE = "topBarAutoHide";
+    private static final String KEY_BOTTOM_STATUS = "bottomStatus";
+    private static final int DEFAULT_FONT_SIZE = 40;
+    private static final int DEFAULT_PY_LEVEL = 3;
+    private static final float DEFAULT_LINE_HEIGHT = 2.0f;
+    private static final int NO_COLOR = 0;
+
+    private final SharedPreferences mPrefs;
+    private int mFontSize = DEFAULT_FONT_SIZE;
+    private int mPyLevel = DEFAULT_PY_LEVEL;
+    private boolean mIsIndentOn = true;
+    private boolean mIsOncePerPage = false;
+    private float mLineHeight = DEFAULT_LINE_HEIGHT;
+    private String mThemeKey = "paper";
+    private String mPageAnim = "slide";
+    private String mFontFamily = "system";
+    private int mCustomBg = NO_COLOR;
+    private int mCustomFg = NO_COLOR;
+    private String mVoiceId = "";
+    private boolean mIsFullscreenOn = true;
+    private boolean mIsTopBarAutoHide = true;
+    private boolean mIsBottomStatusOn = true;
+
+    public ReaderSettings(Context context) {
+        mPrefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        load();
+    }
+
+    private void load() {
+        mFontSize = mPrefs.getInt(KEY_FONT_SIZE, DEFAULT_FONT_SIZE);
+        mPyLevel = mPrefs.getInt(KEY_PY_LEVEL, DEFAULT_PY_LEVEL);
+        mIsIndentOn = mPrefs.getBoolean(KEY_INDENT, true);
+        mIsOncePerPage = mPrefs.getBoolean(KEY_ONCE, false);
+        mLineHeight = mPrefs.getFloat(KEY_LINE_HEIGHT, DEFAULT_LINE_HEIGHT);
+        mThemeKey = mPrefs.getString(KEY_THEME, "paper");
+        mPageAnim = mPrefs.getString(KEY_PAGE_ANIM, "slide");
+        mFontFamily = mPrefs.getString(KEY_FONT_FAMILY, "system");
+        mCustomBg = mPrefs.getInt(KEY_CUSTOM_BG, NO_COLOR);
+        mCustomFg = mPrefs.getInt(KEY_CUSTOM_FG, NO_COLOR);
+        mVoiceId = mPrefs.getString(KEY_VOICE_ID, "");
+        mIsFullscreenOn = mPrefs.getBoolean(KEY_FULLSCREEN, true);
+        mIsTopBarAutoHide = mPrefs.getBoolean(KEY_TOP_BAR_AUTO_HIDE, true);
+        mIsBottomStatusOn = mPrefs.getBoolean(KEY_BOTTOM_STATUS, true);
+    }
+
+    public int getFontSize() {
+        return mFontSize;
+    }
+
+    public void setFontSize(int fontSize) {
+        mFontSize = fontSize;
+        mPrefs.edit().putInt(KEY_FONT_SIZE, fontSize).apply();
+    }
+
+    public int getPyLevel() {
+        return mPyLevel;
+    }
+
+    public void setPyLevel(int pyLevel) {
+        mPyLevel = pyLevel;
+        mPrefs.edit().putInt(KEY_PY_LEVEL, pyLevel).apply();
+    }
+
+    public boolean isIndentOn() {
+        return mIsIndentOn;
+    }
+
+    public void setIndentOn(boolean isIndentOn) {
+        mIsIndentOn = isIndentOn;
+        mPrefs.edit().putBoolean(KEY_INDENT, isIndentOn).apply();
+    }
+
+    public boolean isOncePerPage() {
+        return mIsOncePerPage;
+    }
+
+    public void setOncePerPage(boolean isOncePerPage) {
+        mIsOncePerPage = isOncePerPage;
+        mPrefs.edit().putBoolean(KEY_ONCE, isOncePerPage).apply();
+    }
+
+    public float getLineHeight() {
+        return mLineHeight;
+    }
+
+    public void setLineHeight(float lineHeight) {
+        mLineHeight = lineHeight;
+        mPrefs.edit().putFloat(KEY_LINE_HEIGHT, lineHeight).apply();
+    }
+
+    public String getThemeKey() {
+        return mThemeKey;
+    }
+
+    public void setThemeKey(String themeKey) {
+        mThemeKey = themeKey;
+        mPrefs.edit().putString(KEY_THEME, themeKey).apply();
+    }
+
+    /** 翻页动画：slide 平推 / curl 翻卷 */
+    public String getPageAnim() {
+        return mPageAnim;
+    }
+
+    public void setPageAnim(String pageAnim) {
+        mPageAnim = pageAnim;
+        mPrefs.edit().putString(KEY_PAGE_ANIM, pageAnim).apply();
+    }
+
+    /** 字体 key：system 或用户字体的 id */
+    public String getFontFamily() {
+        return mFontFamily;
+    }
+
+    public void setFontFamily(String fontFamily) {
+        mFontFamily = fontFamily;
+        mPrefs.edit().putString(KEY_FONT_FAMILY, fontFamily).apply();
+    }
+
+    /** 用户自定义背景色；0 表示没设过，走预设 */
+    public int getCustomBg() {
+        return mCustomBg;
+    }
+
+    public void setCustomBg(int color) {
+        mCustomBg = color;
+        mPrefs.edit().putInt(KEY_CUSTOM_BG, color).apply();
+    }
+
+    /** 用户自定义前景色；0 表示没设过，走预设 */
+    public int getCustomFg() {
+        return mCustomFg;
+    }
+
+    public void setCustomFg(int color) {
+        mCustomFg = color;
+        mPrefs.edit().putInt(KEY_CUSTOM_FG, color).apply();
+    }
+
+    /** 是否在用自定义配色 */
+    public boolean isCustomTheme() {
+        return mCustomBg != NO_COLOR || mCustomFg != NO_COLOR;
+    }
+
+    /** 上次选的音色 id；空串表示没选过（用默认音色） */
+    public String getVoiceId() {
+        return mVoiceId;
+    }
+
+    public void setVoiceId(String voiceId) {
+        mVoiceId = voiceId == null ? "" : voiceId;
+        mPrefs.edit().putString(KEY_VOICE_ID, mVoiceId).apply();
+    }
+
+    /** 是否沉浸式全屏（隐藏状态栏与导航栏） */
+    public boolean isFullscreenOn() {
+        return mIsFullscreenOn;
+    }
+
+    public void setFullscreenOn(boolean isFullscreenOn) {
+        mIsFullscreenOn = isFullscreenOn;
+        mPrefs.edit().putBoolean(KEY_FULLSCREEN, isFullscreenOn).apply();
+    }
+
+    /** 顶栏是否自动隐藏（关掉后顶栏固定显示并占位） */
+    public boolean isTopBarAutoHide() {
+        return mIsTopBarAutoHide;
+    }
+
+    public void setTopBarAutoHide(boolean isTopBarAutoHide) {
+        mIsTopBarAutoHide = isTopBarAutoHide;
+        mPrefs.edit().putBoolean(KEY_TOP_BAR_AUTO_HIDE, isTopBarAutoHide).apply();
+    }
+
+    /** 底部是否显示时间与电量 */
+    public boolean isBottomStatusOn() {
+        return mIsBottomStatusOn;
+    }
+
+    public void setBottomStatusOn(boolean isBottomStatusOn) {
+        mIsBottomStatusOn = isBottomStatusOn;
+        mPrefs.edit().putBoolean(KEY_BOTTOM_STATUS, isBottomStatusOn).apply();
+    }
+
+    /** 清掉自定义配色，回到预设主题 */
+    public void clearCustomTheme() {
+        mCustomBg = NO_COLOR;
+        mCustomFg = NO_COLOR;
+        mPrefs.edit().remove(KEY_CUSTOM_BG).remove(KEY_CUSTOM_FG).apply();
+    }
+
+    /**
+     * 当前生效的配色。
+     * 自定义只改前景 / 背景，拼音色与辅助色按预设的比例从新配色派生，保持整套协调。
+     */
+    public Theme.Palette palette() {
+        Theme.Palette base = Theme.paletteOf(mThemeKey);
+        if (!isCustomTheme()) {
+            return base;
+        }
+        int bg = mCustomBg != NO_COLOR ? mCustomBg : base.mBg;
+        int fg = mCustomFg != NO_COLOR ? mCustomFg : base.mFg;
+        return Theme.derive(base, bg, fg);
+    }
+}

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">嘟嘟阅读</string>
+    <string name="import_book">导入书籍</string>
+    <string name="empty_shelf">书架还是空的，点下面「导入书籍」导一本进来</string>
+    <string name="toc">目录</string>
+    <string name="settings">设置</string>
+    <string name="bookmark">书签</string>
+    <string name="vocab">生字本</string>
+    <string name="vocab_empty">生字本还是空的，阅读时点正文里的字就能收进来</string>
+    <string name="bookmark_empty">还没有书签，点上面「＋ 在本页加书签」加一条</string>
+    <string name="speak">朗读</string>
+    <string name="speak_stop">停止</string>
+    <string name="voice">音色</string>
+    <string name="voice_empty">还没录过音色，先录一段自己的声音，之后朗读就用它</string>
+    <string name="voice_record">录音色</string>
+    <string name="voice_record_hint">请朗读下面这句话，读得自然一点，环境尽量安静</string>
+    <string name="voice_recording">正在录音…</string>
+    <string name="voice_stop">停止录音</string>
+    <string name="voice_too_short">录得太短了，至少要说满两秒</string>
+    <string name="voice_ready">音色已保存</string>
+    <string name="voice_seconds">已录 %1$.1f 秒，达到 2 秒后点停止即可保存</string>
+    <string name="voice_max_reached">已到 12 秒上限，自动停止</string>
+    <string name="model_download">下载朗读模型</string>
+    <string name="model_downloading">正在下载朗读模型 %1$d%%</string>
+    <string name="model_ready">朗读模型已就绪</string>
+    <string name="model_loading">模型已下载完，正在装载到内存…</string>
+    <string name="model_size">模型约 184MB，只需下载一次，之后完全离线</string>
+    <string name="model_failed">模型下载失败：%1$s</string>
+</resources>

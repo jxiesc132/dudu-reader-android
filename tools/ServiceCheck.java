@@ -1,0 +1,179 @@
+import com.dudu.reader.data.FontFiles;
+import com.dudu.reader.data.PinyinEngine;
+import com.dudu.reader.data.Theme;
+import com.dudu.reader.service.*;
+import com.dudu.reader.util.Json;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** 纯 JDK 功能校验：书架持久化 + 目录解析 + 进度定位 + 手动注音覆盖 */
+public class ServiceCheck {
+    static int pass = 0, fail = 0;
+
+    static void ok(String name, boolean cond) {
+        ok(name, cond, "");
+    }
+
+    static void ok(String name, boolean cond, String detail) {
+        if (cond) {
+            pass++;
+            System.out.println("PASS  " + name);
+        } else {
+            fail++;
+            System.out.println("FAIL  " + name + "  " + detail);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path tmp = Files.createTempDirectory("dudu-test");
+        BookService svc = new BookService(tmp.toString());
+
+        // 查重
+        ok("书架初始为空", svc.getBooks().isEmpty());
+        BookService.Book b1 = new BookService.Book();
+        b1.mTitle = "测试书";
+        b1.mFileName = "测试书.txt";
+        b1.mFileSize = 1234;
+        svc.addBook(b1);
+        ok("添加书籍并写入文件", svc.getBooks().size() == 1 && b1.mId.startsWith("bk_"));
+        ok("同名同大小查重命中", svc.findDuplicate("测试书.txt", 1234) != null);
+        ok("不同大小不误判重复", svc.findDuplicate("测试书.txt", 9999) == null);
+        ok("文件名带书名号也判重", svc.findDuplicate("《测试书》.txt", 1234) != null);
+
+        // 进度
+        BookService.Progress p = svc.getProgress(b1.mId);
+        ok("初始进度为 0", p.mChapterIndex == 0 && p.mCharOffset == 0);
+        p.mChapterIndex = 3;
+        p.mCharOffset = 456;
+        p.mPercent = 12.5;
+        svc.saveProgress(b1.mId, p);
+        BookService.Progress p2 = svc.getProgress(b1.mId);
+        ok("进度持久化（章+字符偏移）",
+                p2.mChapterIndex == 3 && p2.mCharOffset == 456 && p2.mPercent == 12.5);
+        ok("保存进度同步更新书架", "12.5%".equals(svc.getBook(b1.mId).mProgressText));
+
+        // 最近阅读排序
+        Thread.sleep(5);
+        BookService.Book b2 = new BookService.Book();
+        b2.mTitle = "第二本";
+        b2.mFileName = "第二本.txt";
+        svc.addBook(b2);
+        svc.saveProgress(b2.mId, new BookService.Progress());
+        ok("最近读过的排前面", "第二本".equals(svc.sortByRecent().get(0).mTitle));
+
+        // 正文落盘
+        svc.saveBookFile(b1.mId, "hello 世界".getBytes(StandardCharsets.UTF_8));
+        ok("正文保存到私有目录", "hello 世界".equals(svc.readBookText(b1.mId)));
+
+        // 导入顺序回归：正文文件按 id 命名，id 必须在落盘前就定下来。
+        // 这里模拟「先 saveBookFile 再 addBook」，id 为空时应当拿到新 id 而不是写成 null.txt
+        BookService.Book fresh = new BookService.Book();
+        fresh.mTitle = "导入顺序";
+        fresh.mFileName = "导入顺序.txt";
+        fresh.mId = BookService.newId();
+        svc.saveBookFile(fresh.mId, "正文".getBytes(StandardCharsets.UTF_8));
+        svc.addBook(fresh);
+        ok("先取 id 再落盘，正文可读", "正文".equals(svc.readBookText(fresh.mId)));
+        ok("不再产生 null.txt", !Files.exists(tmp.resolve("files").resolve("null.txt")));
+        // 收尾把这本书删掉，别影响后面「删书后只剩一本」的计数
+        svc.removeBook(fresh.mId);
+
+        // 旧版本遗留的 null.txt 要能兜底迁移，否则老用户的正文读不出来
+        Path legacyDir = tmp.resolve("legacy");
+        Files.createDirectories(legacyDir.resolve("files"));
+        Files.write(legacyDir.resolve("files").resolve("null.txt"),
+                "旧正文".getBytes(StandardCharsets.UTF_8));
+        BookService legacySvc = new BookService(legacyDir.toString());
+        ok("遗留 null.txt 自动迁移", "旧正文".equals(legacySvc.readBookText("bk_legacy")));
+        ok("迁移后按 id 命名", Files.exists(legacyDir.resolve("files").resolve("bk_legacy.txt")));
+
+        // 删书清理
+        svc.removeBook(b2.mId);
+        ok("删书后书架只剩一本", svc.getBooks().size() == 1);
+        ok("删书同时清进度文件", !Files.exists(tmp.resolve("progress_" + b2.mId + ".json")));
+
+        // 手动注音覆盖
+        svc.setManualPinyin(b1.mId, 2, 17, "xíng");
+        svc.setManualPinyin(b1.mId, 2, 21, PinyinEngine.Options.MANUAL_OFF);
+        svc.setManualPinyin(b1.mId, 3, 5, "háng");
+        Map<Integer, String> manualCh2 = svc.manualPinyinOf(b1.mId, 2);
+        ok("手动注音按章隔离", manualCh2.size() == 2 && manualCh2.containsKey(17)
+                && manualCh2.containsKey(21), manualCh2.toString());
+        ok("手动注音跨章不串", svc.manualPinyinOf(b1.mId, 3).size() == 1);
+        svc.setManualPinyin(b1.mId, 2, 17, "");
+        ok("清空某字覆盖后该条移除", !svc.manualPinyinOf(b1.mId, 2).containsKey(17));
+        svc.removeBook(b1.mId);
+        ok("删书同时清手动注音文件", !Files.exists(tmp.resolve("manual_" + b1.mId + ".json")));
+
+        // 目录解析
+        String book = "序言\n这是开头的文字。\n\n第1章 风起\n第一章的正文内容。\n\n第2章 云涌\n第二章的正文内容。\n\n"
+                + "第3章 雨落\n第三章的正文内容。\n";
+        List<Chapter> chapters = TextParser.parse(book);
+        ok("识别 3 章 + 序言", chapters.size() == 4, String.valueOf(chapters.size()));
+        ok("章节名正确", chapters.get(1).mTitle.contains("风起")
+                && chapters.get(2).mTitle.contains("云涌")
+                && chapters.get(3).mTitle.contains("雨落"));
+        ok("章节偏移递增且覆盖全文",
+                chapters.get(0).mCharStart == 0 && chapters.get(1).mCharStart > 0
+                        && chapters.get(3).mCharEnd == book.length());
+        String numBook = "01 第一章\n内容一\n02 第二章\n内容二\n03 第三章\n内容三\n";
+        List<Chapter> numCh = TextParser.parse(numBook);
+        ok("纯数字编号目录识别", numCh.size() >= 3, String.valueOf(numCh.size()));
+        ok("无目录时整本当一章", TextParser.parse("随便一段文字，没有章节标题。").size() == 1);
+        ok("段首缩进归一化", TextParser.normalizeIndent("  句子一\n    句子二").contains("　　句子一"));
+
+        // JSON 往返
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("标题", "测试\"引号\"\n换行");
+        m.put("n", 42);
+        m.put("ok", true);
+        Object back = Json.parse(Json.stringify(m));
+        ok("JSON 中文/转义往返", "测试\"引号\"\n换行".equals(Json.asMap(back).get("标题"))
+                && 42 == Json.num(Json.asMap(back).get("n")));
+
+        // 字体文件识别与命名
+        ok("TTF 魔数识别", "ttf".equals(FontFiles.sniff(new byte[]{0, 1, 0, 0})));
+        ok("OTTO 识别为 otf", "otf".equals(FontFiles.sniff(new byte[]{'O', 'T', 'T', 'O'})));
+        ok("ttcf 识别为 ttc", "ttc".equals(FontFiles.sniff(new byte[]{'t', 't', 'c', 'f'})));
+        ok("wOFF 识别为 woff", "woff".equals(FontFiles.sniff(new byte[]{'w', 'O', 'F', 'F'})));
+        ok("非字体文件不误判", FontFiles.sniff(new byte[]{'P', 'K', 3, 4}).isEmpty());
+        ok("空数据不误判", FontFiles.sniff(null).isEmpty());
+        ok("字体名去掉扩展名", "华文楷体".equals(FontFiles.prettyName("华文楷体.ttf")));
+        ok("字体名去掉字重后缀", "ZhuqueFangsong".equals(
+                FontFiles.prettyName("ZhuqueFangsong-Regular.ttf")));
+        ok("字体名去多重后缀", "Source Han Sans".equals(
+                FontFiles.prettyName("Source_Han_Sans-Bold-Italic.otf")));
+        ok("字体名过宽截断", FontFiles.prettyName(
+                "这是一个特别特别特别特别特别特别长的字体名称文件.ttf").endsWith("…"));
+        ok("空文件名给默认名", "自选字体".equals(FontFiles.prettyName("   ")));
+        ok("体积文案 MB", "1.5MB".equals(FontFiles.sizeText(1572864)));
+        ok("体积文案 KB", "320KB".equals(FontFiles.sizeText(327680)));
+
+        // 配色派生
+        Theme.Palette base = Theme.paletteOf("paper");
+        Theme.Palette custom = Theme.derive(base, 0xFF101010, 0xFFEEEEEE);
+        ok("自定义配色保留传入的前景与背景",
+                custom.mBg == 0xFF101010 && custom.mFg == 0xFFEEEEEE);
+        ok("自定义配色辅助色比背景亮", Theme.luminance(custom.mSub) > Theme.luminance(custom.mBg));
+        ok("自定义配色边框贴近背景",
+                Math.abs(Theme.luminance(custom.mBorder) - Theme.luminance(custom.mBg)) < 0.12f);
+        Theme.Palette lightCustom = Theme.derive(base, 0xFFFFFFFF, 0xFF000000);
+        ok("浅底拼音色被压暗", Theme.luminance(lightCustom.mRuby) < Theme.luminance(base.mRuby));
+        Theme.Palette darkCustom = Theme.derive(base, 0xFF000000, 0xFFFFFFFF);
+        ok("深底拼音色被提亮", Theme.luminance(darkCustom.mRuby) > Theme.luminance(base.mRuby));
+        ok("亮度 白 1 黑 0",
+                Theme.luminance(0xFFFFFFFF) > 0.99f && Theme.luminance(0xFF000000) < 0.01f);
+        ok("预设主题共 6 组", Theme.PALETTES.length == 6);
+        ok("翻页动画两档", Theme.PAGE_ANIMS.length == 2
+                && "slide".equals(Theme.PAGE_ANIMS[0]) && "curl".equals(Theme.PAGE_ANIMS[1]));
+
+        System.out.println("===== 书架与解析 通过 " + pass + " / 失败 " + fail + " =====");
+        if (fail > 0) {
+            System.exit(1);
+        }
+    }
+}

@@ -1,0 +1,23 @@
+// 顶层构建文件 —— Android Gradle Plugin
+// 用 Android Studio 打开本目录即可（首次会提示下载 Gradle 与 SDK）
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        // 该版本与 JDK 17 + Android Studio 兼容；若 AS 提示更新按提示调整
+        classpath 'com.android.tools.build:gradle:8.5.2'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}
