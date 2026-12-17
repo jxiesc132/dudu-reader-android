@@ -174,6 +174,8 @@ public class ReaderActivity extends AppCompatActivity {
     private AutoTurner mAutoTurner;
     /** 其他章节的分页缓存，按章下标索引 */
     private final Map<Integer, List<LayoutEngine.Page>> mPageCache = new HashMap<>();
+    /** 其他章节的行定义缓存，按章下标索引 */
+    private final Map<Integer, List<LayoutEngine.Line>> mLineCache = new HashMap<>();
 
     /** 翻页动画进行中：这段时间里忽略点击，避免连点翻两页 */
     private boolean mIsTurning = false;
@@ -185,6 +187,8 @@ public class ReaderActivity extends AppCompatActivity {
     private float mTurnFrom;
     private float mTurnTo;
     private int mTurnTargetPage;
+    /** 翻页动画的目标章 */
+    private int mTurnTargetChapter;
     /** 这次动画结束后要不要落到目标页（false = 回弹，页面不动） */
     private boolean mTurnCommit;
 
@@ -677,7 +681,7 @@ public class ReaderActivity extends AppCompatActivity {
      *
      * 与点击翻页共用同一套 TurnLayer：起手时把当前页与目标页各渲一张位图，
      * 之后只改进度。位移不到 DRAG_START_PX 不算拖动（那是点按，交给 GestureDetector）。
-     * 跨章时不起手——下一章不是同一份分页，动画会错位，直接让 onFling 换章。
+     * 跨章同样起手，目标页取下一章第一页 / 上一章最后一页。
      */
     private void handleDrag(MotionEvent e) {
         if (mPages.isEmpty()) {
@@ -730,26 +734,36 @@ public class ReaderActivity extends AppCompatActivity {
             return;
         }
         String dir = dx < 0 ? PageFlip.DIR_NEXT : PageFlip.DIR_PREV;
-        int target = PageFlip.DIR_NEXT.equals(dir) ? mPageIndex + 1 : mPageIndex - 1;
-        if (target < 0 || target >= mPages.size()) {
-            // 跨章不起手，交给 onFling 直接换章
-            return;
-        }
         String anim = PageFlip.effectiveAnim(mSettings.getPageAnim(), mSettings.getFontSize());
         if (PageFlip.ANIM_NONE.equals(anim)) {
             return;
+        }
+        int target = PageFlip.DIR_NEXT.equals(dir) ? mPageIndex + 1 : mPageIndex - 1;
+        int targetChapter = mChapterIndex;
+        if (target < 0 || target >= mPages.size()) {
+            // 跨章：目标页取下一章第一页 / 上一章最后一页
+            targetChapter = PageFlip.DIR_NEXT.equals(dir) ? mChapterIndex + 1 : mChapterIndex - 1;
+            if (targetChapter < 0 || targetChapter >= mChapters.size()) {
+                return;
+            }
+            List<LayoutEngine.Page> pages = pagesOfChapter(targetChapter);
+            if (pages.isEmpty()) {
+                return;
+            }
+            target = PageFlip.DIR_NEXT.equals(dir) ? 0 : pages.size() - 1;
         }
         int width = mContentView.getWidth();
         int height = mContentView.getHeight();
         if (width <= 0 || height <= 0) {
             return;
         }
-        if (!mContentView.beginTurn(linesOfPage(target), dir, anim)) {
+        if (!mContentView.beginTurn(linesOfChapterPage(targetChapter, target), dir, anim)) {
             return;
         }
         stopSpeakIfNeeded();
         mIsTurning = true;
         mDragDir = dir;
+        mTurnTargetChapter = targetChapter;
         mTurnTargetPage = target;
         mDragBegun = true;
     }
@@ -924,18 +938,24 @@ public class ReaderActivity extends AppCompatActivity {
     /** 载入章节并重排，charOffset 为章内字符偏移 */
     private void loadChapter(int chapterIndex, int charOffset) {
         mChapterIndex = Math.min(Math.max(0, chapterIndex), mChapters.size() - 1);
-        Chapter chapter = mChapters.get(mChapterIndex);
+        mChapterText = chapterTextOf(mChapterIndex);
+        repaginate(charOffset);
+    }
+
+    /** 取某章正文 */
+    private String chapterTextOf(int chapterIndex) {
+        Chapter chapter = mChapters.get(chapterIndex);
         String full = mFullText.isEmpty() ? mBookService.readBookText(mBook.mId) : mFullText;
         int start = Math.min(chapter.mCharStart, full.length());
         int end = Math.min(chapter.mCharEnd, full.length());
-        mChapterText = full.substring(start, Math.max(start, end));
-        repaginate(charOffset);
+        return full.substring(start, Math.max(start, end));
     }
 
     /** 按当前设置重排本章，定位到包含 charOffset 的页 */
     private void repaginate(int charOffset) {
         mCap = buildCapacity();
         mPageCache.clear();
+        mLineCache.clear();
         Chapter chapter = mChapters.get(mChapterIndex);
         int titleParagraphs = LayoutEngine.titleBlockParagraphs(mChapterText, chapter.mTitle);
         mLineDefs = LayoutEngine.wrapLines(mChapterText, mCap, -1, false, true, titleParagraphs);
@@ -968,16 +988,37 @@ public class ReaderActivity extends AppCompatActivity {
             return new ArrayList<>();
         }
         LayoutEngine.Page page = mPages.get(Math.min(Math.max(0, pageIndex), mPages.size() - 1));
-        String pageText = mChapterText.substring(
-                Math.min(page.mStart, mChapterText.length()),
-                Math.min(page.mEnd, mChapterText.length()));
+        return buildRubyLines(mChapterText, mLineDefs, mManualPinyin, page);
+    }
+
+    /** 取某章某页的渲染行（跨章翻页动画要提前把目标章的目标页画出来） */
+    private List<RubyLine> linesOfChapterPage(int chapterIndex, int pageIndex) {
+        if (chapterIndex == mChapterIndex) {
+            return linesOfPage(pageIndex);
+        }
+        List<LayoutEngine.Page> pages = pagesOfChapter(chapterIndex);
+        List<LayoutEngine.Line> lines = mLineCache.get(chapterIndex);
+        if (pages.isEmpty() || lines == null || mCap == null) {
+            return new ArrayList<>();
+        }
+        LayoutEngine.Page page = pages.get(Math.min(Math.max(0, pageIndex), pages.size() - 1));
+        Map<Integer, String> manual = mBookService.manualPinyinOf(mBook.mId, chapterIndex);
+        return buildRubyLines(chapterTextOf(chapterIndex), lines, manual, page);
+    }
+
+    /** 按页区间注音并组装成渲染行 */
+    private List<RubyLine> buildRubyLines(String text, List<LayoutEngine.Line> lines,
+                                          Map<Integer, String> manual, LayoutEngine.Page page) {
+        String pageText = text.substring(
+                Math.min(page.mStart, text.length()),
+                Math.min(page.mEnd, text.length()));
         PinyinEngine.Options options = new PinyinEngine.Options();
         options.mLevel = mSettings.getPyLevel();
-        options.mManual = mManualPinyin;
+        options.mManual = manual;
         options.mOffsetBase = page.mStart;
         options.mIsOnce = mSettings.isOncePerPage();
         List<PinyinEngine.Segment> segments = mEngine.annotate(pageText, options);
-        return RubyLine.build(segments, mLineDefs, page.mLineFrom, page.mLineTo, mCap);
+        return RubyLine.build(segments, lines, page.mLineFrom, page.mLineTo, mCap);
     }
 
     private void render() {
@@ -1023,7 +1064,7 @@ public class ReaderActivity extends AppCompatActivity {
     }
 
     /**
-     * 翻一页：本章内走翻页动画，跨章直接读出来（下一章不是同一份分页，动画会错位）。
+     * 翻一页：本章内与跨章都走翻页动画，无动画档直接换页。
      * 动画档位由设置决定：slide 平推 / curl 翻卷；超大字号自动降级为无动画。
      */
     private void turnPage(String dir) {
@@ -1033,52 +1074,67 @@ public class ReaderActivity extends AppCompatActivity {
         stopSpeakIfNeeded();
         boolean isNext = PageFlip.DIR_NEXT.equals(dir);
         int targetPage = isNext ? mPageIndex + 1 : mPageIndex - 1;
-        if (targetPage < 0 || targetPage >= mPages.size()) {
-            // 跨章：不走动画，直接换章
+        String anim = PageFlip.effectiveAnim(mSettings.getPageAnim(), mSettings.getFontSize());
+        if (targetPage >= 0 && targetPage < mPages.size()) {
+            if (PageFlip.ANIM_NONE.equals(anim)) {
+                mPageIndex = targetPage;
+                render();
+                return;
+            }
+            startTurnAnim(dir, mChapterIndex, targetPage, anim);
+            return;
+        }
+        int targetChapter = isNext ? mChapterIndex + 1 : mChapterIndex - 1;
+        if (targetChapter < 0 || targetChapter >= mChapters.size()) {
+            Toast.makeText(this, isNext ? "已是最后一页" : "已是第一页", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (PageFlip.ANIM_NONE.equals(anim)) {
+            loadChapter(targetChapter, isNext ? 0 : Integer.MAX_VALUE);
             if (isNext) {
-                if (mChapterIndex + 1 < mChapters.size()) {
-                    loadChapter(mChapterIndex + 1, 0);
-                    Toast.makeText(this, mChapters.get(mChapterIndex).mTitle,
-                            Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                Toast.makeText(this, "已是最后一页", Toast.LENGTH_SHORT).show();
-            } else {
-                if (mChapterIndex > 0) {
-                    loadChapter(mChapterIndex - 1, Integer.MAX_VALUE);
-                    return;
-                }
-                Toast.makeText(this, "已是第一页", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, mChapters.get(targetChapter).mTitle,
+                        Toast.LENGTH_SHORT).show();
             }
             return;
         }
-        String anim = PageFlip.effectiveAnim(mSettings.getPageAnim(), mSettings.getFontSize());
-        if (PageFlip.ANIM_NONE.equals(anim)) {
-            mPageIndex = targetPage;
-            render();
+        List<LayoutEngine.Page> pages = pagesOfChapter(targetChapter);
+        if (pages.isEmpty()) {
+            loadChapter(targetChapter, isNext ? 0 : Integer.MAX_VALUE);
             return;
         }
-        startTurnAnim(dir, targetPage, anim);
+        if (isNext) {
+            Toast.makeText(this, mChapters.get(targetChapter).mTitle, Toast.LENGTH_SHORT).show();
+        }
+        startTurnAnim(dir, targetChapter, isNext ? 0 : pages.size() - 1, anim);
     }
 
     /** 起手翻页动画：先把当前页与目标页各渲成一张位图，再逐帧推进度 */
-    private void startTurnAnim(String dir, int targetPage, String anim) {
+    private void startTurnAnim(String dir, int chapterIndex, int targetPage, String anim) {
         int width = mContentView.getWidth();
         int height = mContentView.getHeight();
-        if (width <= 0 || height <= 0) {
-            mPageIndex = targetPage;
-            render();
-            return;
-        }
-        if (!mContentView.beginTurn(linesOfPage(targetPage), dir, anim)) {
-            mPageIndex = targetPage;
-            render();
+        if (width <= 0 || height <= 0
+                || !mContentView.beginTurn(linesOfChapterPage(chapterIndex, targetPage), dir, anim)) {
+            landOnPage(chapterIndex, targetPage);
             return;
         }
         mIsTurning = true;
+        mTurnTargetChapter = chapterIndex;
         mTurnTargetPage = targetPage;
         animateTurn(0f, 1f,
                 PageFlip.ANIM_CURL.equals(anim) ? PageFlip.TAP_CURL_MS : PageFlip.TAP_TURN_MS, true);
+    }
+
+    /** 落到某章某页：跨章先取该页起始偏移再切章 */
+    private void landOnPage(int chapterIndex, int targetPage) {
+        if (chapterIndex != mChapterIndex) {
+            List<LayoutEngine.Page> pages = pagesOfChapter(chapterIndex);
+            int offset = pages.isEmpty() ? 0 : pages.get(
+                    Math.min(Math.max(0, targetPage), pages.size() - 1)).mStart;
+            loadChapter(chapterIndex, offset);
+            return;
+        }
+        mPageIndex = targetPage;
+        render();
     }
 
     private void scheduleTurnFrame() {
@@ -1107,8 +1163,7 @@ public class ReaderActivity extends AppCompatActivity {
         }
         mContentView.endTurn();
         if (mTurnCommit) {
-            mPageIndex = mTurnTargetPage;
-            render();
+            landOnPage(mTurnTargetChapter, mTurnTargetPage);
         }
         // 回弹时页面从未变过，只需把动画层拆掉
     }
@@ -1629,6 +1684,7 @@ public class ReaderActivity extends AppCompatActivity {
                 text, mCap, -1, false, true, titleParagraphs);
         List<LayoutEngine.Page> pages = LayoutEngine.splitPages(text, mCap, lines);
         mPageCache.put(chapterIndex, pages);
+        mLineCache.put(chapterIndex, lines);
         return pages;
     }
 
@@ -1639,7 +1695,14 @@ public class ReaderActivity extends AppCompatActivity {
         }
         if (chapterIndex != mChapterIndex) {
             TtsLog.i(TAG, "auto turn chapter=" + chapterIndex + " offset=" + offset);
-            loadChapter(chapterIndex, offset);
+            List<LayoutEngine.Page> pages = pagesOfChapter(chapterIndex);
+            String anim = PageFlip.effectiveAnim(mSettings.getPageAnim(), mSettings.getFontSize());
+            if (pages.isEmpty() || PageFlip.ANIM_NONE.equals(anim)) {
+                loadChapter(chapterIndex, offset);
+                return;
+            }
+            int page = LayoutEngine.pageIndexOf(pages, offset);
+            startTurnAnim(PageFlip.DIR_NEXT, chapterIndex, page, anim);
             return;
         }
         int page = LayoutEngine.pageIndexOf(mPages, offset);
@@ -1649,7 +1712,7 @@ public class ReaderActivity extends AppCompatActivity {
         TtsLog.i(TAG, "auto turn page=" + page + " offset=" + offset);
         String anim = PageFlip.effectiveAnim(mSettings.getPageAnim(), mSettings.getFontSize());
         if (page == mPageIndex + 1 && !PageFlip.ANIM_NONE.equals(anim)) {
-            startTurnAnim(PageFlip.DIR_NEXT, page, anim);
+            startTurnAnim(PageFlip.DIR_NEXT, mChapterIndex, page, anim);
             return;
         }
         mPageIndex = page;

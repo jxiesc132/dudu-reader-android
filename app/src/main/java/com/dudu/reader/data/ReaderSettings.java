@@ -126,7 +126,7 @@ public class ReaderSettings {
         mPrefs.edit().putString(KEY_THEME, themeKey).apply();
     }
 
-    /** 翻页动画：slide 平推 / curl 翻卷 */
+    /** 翻页动画：slide 平推 / curl 翻卷 / none 无动画 */
     public String getPageAnim() {
         return mPageAnim;
     }

@@ -45,9 +45,9 @@ public final class Theme {
     public static final String[] FONT_PRESET_NAMES = {"标准", "大字", "超大"};
     public static final int[] FONT_PRESETS = {40, 120, 240};
 
-    /** 翻页动画两档：平推（整页平移）、翻卷（纯 2D 仿真翻页） */
-    public static final String[] PAGE_ANIMS = {"slide", "curl"};
-    public static final String[] PAGE_ANIM_NAMES = {"平推", "翻卷"};
+    /** 翻页动画三档：平推（整页平移）、翻卷（纯 2D 仿真翻页）、无动画 */
+    public static final String[] PAGE_ANIMS = {"slide", "curl", "none"};
+    public static final String[] PAGE_ANIM_NAMES = {"平推", "翻卷", "无动画"};
 
     /** 行距档位 */
     public static final float[] LINE_HEIGHTS = {1.6f, 1.8f, 2.0f, 2.2f, 2.4f};

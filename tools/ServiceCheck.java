@@ -168,8 +168,9 @@ public class ServiceCheck {
         ok("亮度 白 1 黑 0",
                 Theme.luminance(0xFFFFFFFF) > 0.99f && Theme.luminance(0xFF000000) < 0.01f);
         ok("预设主题共 6 组", Theme.PALETTES.length == 6);
-        ok("翻页动画两档", Theme.PAGE_ANIMS.length == 2
-                && "slide".equals(Theme.PAGE_ANIMS[0]) && "curl".equals(Theme.PAGE_ANIMS[1]));
+        ok("翻页动画三档", Theme.PAGE_ANIMS.length == 3
+                && "slide".equals(Theme.PAGE_ANIMS[0]) && "curl".equals(Theme.PAGE_ANIMS[1])
+                && "none".equals(Theme.PAGE_ANIMS[2]));
 
         System.out.println("===== 书架与解析 通过 " + pass + " / 失败 " + fail + " =====");
         if (fail > 0) {
