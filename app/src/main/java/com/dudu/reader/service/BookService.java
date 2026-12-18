@@ -96,6 +96,18 @@ public class BookService {
         }
     }
 
+    /** 合法时间戳下限：小于它的只可能是旧版 Json 把大数写成科学计数法后截断的坏值 */
+    private static final long MIN_VALID_TIME = 1000000000000L;
+    /** 合法时间戳上限：超过它的只可能是旧版解析把指数重复拼出来的天文数字 */
+    private static final long MAX_VALID_TIME = 4000000000000L;
+    /** 旧版 Json 截断大数时残留的键名：时间戳的 E12 与文件体积的 E7 */
+    private static final String KEY_BAD_E12 = "E12,";
+    private static final String KEY_BAD_E7 = "E7,";
+    /** totalChars 被吃掉后残留的键名（原键名被截成 lChars） */
+    private static final String KEY_BAD_LCHARS = "lChars";
+    /** 合法的进度百分比上限，超过说明是坏值 */
+    private static final double MAX_PERCENT = 100.0;
+
     private final Path mRoot;
     private final Path mBooksFile;
 
@@ -109,6 +121,14 @@ public class BookService {
     }
 
     private List<Map<String, Object>> readBooks() {
+        List<Map<String, Object>> books = readBooksRaw();
+        if (healBooks(books)) {
+            writeBooks(books);
+        }
+        return books;
+    }
+
+    private List<Map<String, Object>> readBooksRaw() {
         List<Map<String, Object>> out = new ArrayList<>();
         try {
             if (!Files.exists(mBooksFile)) {
@@ -122,6 +142,176 @@ public class BookService {
             // 元数据损坏时按空书架处理，正文文件仍保留
         }
         return out;
+    }
+
+    /** 逐条修复书目，返回是否有改动 */
+    private boolean healBooks(List<Map<String, Object>> books) {
+        boolean changed = false;
+        for (Map<String, Object> map : books) {
+            changed |= healBook(map);
+        }
+        return changed;
+    }
+
+    /**
+     * 修一条书目：旧版 Json 把大数写成科学计数法（1.797486718458E12），
+     * 再读回来时在 E 处截断，books.json 里留下 E12, / E7, / lChars 这些残键，
+     * totalChars 被吃掉后进度百分比就会一直是 0 或乱跳。
+     * 能还原的按尾数乘回去，还原不了的从正文长度与文件时间补。
+     */
+    private boolean healBook(Map<String, Object> map) {
+        boolean hadE12 = map.containsKey(KEY_BAD_E12);
+        boolean hadE7 = map.containsKey(KEY_BAD_E7);
+        boolean hadLChars = map.containsKey(KEY_BAD_LCHARS);
+        long lChars = Json.num(map.get(KEY_BAD_LCHARS));
+        boolean changed = hadE12 || hadE7 || hadLChars;
+        map.remove(KEY_BAD_E12);
+        map.remove(KEY_BAD_E7);
+        map.remove(KEY_BAD_LCHARS);
+        String id = Json.str(map.get("id"));
+        long total = Json.num(map.get("totalChars"));
+        if (changed || total <= 0) {
+            long textLen = textLengthOf(id);
+            long fixed = textLen > 0 ? textLen : lChars;
+            if (fixed > 0 && fixed != total) {
+                map.put("totalChars", fixed);
+                changed = true;
+            }
+        }
+        double added = Json.dbl(map.get("addedAt"));
+        if (added < MIN_VALID_TIME || added > MAX_VALID_TIME) {
+            long restored = timeFromId(id);
+            if (restored <= 0) {
+                restored = restoreTime(added);
+            }
+            map.put("addedAt", restored > 0 ? restored : fileTimeOf(id));
+            changed = true;
+        }
+        double lastRead = Json.dbl(map.get("lastReadAt"));
+        if (lastRead > 0 && (lastRead < MIN_VALID_TIME || lastRead > MAX_VALID_TIME)) {
+            long restored = restoreTime(lastRead);
+            if (restored <= 0) {
+                restored = progressTimeOf(id);
+            }
+            map.put("lastReadAt", restored);
+            changed = true;
+        }
+        if (hadE7) {
+            double size = Json.dbl(map.get("fileSize"));
+            if (size > 0 && size < 1000000) {
+                map.put("fileSize", Math.round(size * 1e7));
+                changed = true;
+            }
+        }
+        if (changed) {
+            String text = recalcProgressText(id);
+            if (text != null) {
+                map.put("progressText", text);
+            }
+        }
+        return changed;
+    }
+
+    /** 从科学计数法被截断的尾数乘回 1e12 还原成毫秒时间戳，还原不了返回 0 */
+    private static long restoreTime(double value) {
+        if (value > 0 && value < MIN_VALID_TIME) {
+            return Math.round(value * 1e12);
+        }
+        return 0;
+    }
+
+    /** 从书籍 id（bk_<毫秒>_<随机>）里取导入时间，id 里带的毫秒数最接近真实值 */
+    private static long timeFromId(String id) {
+        if (id == null || !id.startsWith("bk_")) {
+            return 0;
+        }
+        int end = id.indexOf('_', 3);
+        if (end < 0) {
+            return 0;
+        }
+        try {
+            long value = Long.parseLong(id.substring(3, end));
+            return value >= MIN_VALID_TIME ? value : 0;
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
+
+    /** 进度文件的修改时间，用来兜底被写坏的 lastReadAt */
+    private long progressTimeOf(String bookId) {
+        try {
+            Path path = mRoot.resolve("progress_" + bookId + ".json");
+            if (Files.exists(path)) {
+                return Files.getLastModifiedTime(path).toMillis();
+            }
+        } catch (IOException ignored) {
+            // 取不到时间就按 0 处理
+        }
+        return 0;
+    }
+
+    /** 正文的字符数，读不到返回 0 */
+    private long textLengthOf(String bookId) {
+        Path path = filesDir().resolve(bookId + ".txt");
+        try {
+            if (!Files.exists(path)) {
+                return 0;
+            }
+            return new String(Files.readAllBytes(path), StandardCharsets.UTF_8).length();
+        } catch (IOException ignored) {
+            return 0;
+        }
+    }
+
+    /** 正文文件的修改时间，兜底当导入时间；拿不到返回当前时间 */
+    private long fileTimeOf(String bookId) {
+        try {
+            Path path = filesDir().resolve(bookId + ".txt");
+            if (Files.exists(path)) {
+                return Files.getLastModifiedTime(path).toMillis();
+            }
+        } catch (IOException ignored) {
+            // 取不到时间就按当前时间算
+        }
+        return System.currentTimeMillis();
+    }
+
+    /**
+     * 按正文与进度位置重算进度文案，顺手把进度文件里的 percent 改对。
+     * 进度还在最开头或没有进度文件（没读过）时返回 null，保留原来的「未读」。
+     * percent 本身还有效（大于 0）时直接用，不必解析全文，省得书架刷新变慢。
+     */
+    private String recalcProgressText(String bookId) {
+        Path progressFile = mRoot.resolve("progress_" + bookId + ".json");
+        if (!Files.exists(progressFile)) {
+            return null;
+        }
+        Progress progress = getProgress(bookId);
+        if (progress.mChapterIndex <= 0 && progress.mCharOffset <= 0) {
+            return null;
+        }
+        if (progress.mPercent > 0 && progress.mPercent <= MAX_PERCENT) {
+            return String.format(Locale.ROOT, "%.1f%%", progress.mPercent);
+        }
+        String text = readBookText(bookId);
+        if (text.isEmpty()) {
+            return null;
+        }
+        List<Chapter> chapters = TextParser.parse(text);
+        if (chapters.isEmpty()) {
+            return null;
+        }
+        int index = Math.min(Math.max(0, progress.mChapterIndex), chapters.size() - 1);
+        Chapter chapter = chapters.get(index);
+        int offset = Math.min(Math.max(0, progress.mCharOffset), chapter.mCharEnd - chapter.mCharStart);
+        double percent = (double) (chapter.mCharStart + offset) / text.length() * 100;
+        progress.mPercent = percent;
+        try {
+            Files.write(progressFile, Json.stringify(progress.toMap()).getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {
+            // 进度文件写不进去不影响书架，下次翻页会再写
+        }
+        return String.format(Locale.ROOT, "%.1f%%", percent);
     }
 
     private void writeBooks(List<Map<String, Object>> books) {

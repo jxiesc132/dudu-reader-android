@@ -860,11 +860,26 @@ public class ReaderActivity extends AppCompatActivity {
             finish();
             return;
         }
+        syncTotalChars(text.length());
         BookService.Progress progress = mBookService.getProgress(mBook.mId);
         mChapterIndex = Math.min(Math.max(0, progress.mChapterIndex), mChapters.size() - 1);
         mIsBookLoaded = true;
         loadChapter(mChapterIndex, progress.mCharOffset);
         preloadTts();
+    }
+
+    /**
+     * 进度百分比的分母是全书字数，书架里存的 totalChars 可能因为旧版数据损坏变成 0
+     * 或错值（百分比会一直 0 或乱跳）。打开书时以刚解析出来的正文长度为准，对不上就回写。
+     */
+    private void syncTotalChars(int totalChars) {
+        if (totalChars <= 0 || totalChars == mBook.mTotalChars) {
+            return;
+        }
+        mBook.mTotalChars = totalChars;
+        Map<String, Object> patch = new HashMap<>();
+        patch.put("totalChars", totalChars);
+        mBookService.updateBook(mBook.mId, patch);
     }
 
     /**
@@ -1284,7 +1299,7 @@ public class ReaderActivity extends AppCompatActivity {
         names.add(isAtPage ? "－ 取消本页书签" : "＋ 在本页加书签");
         for (BookmarkService.Bookmark bookmark : list) {
             names.add(String.format(Locale.ROOT, "%s · %.1f%% · %s",
-                    bookmark.mChapterTitle, bookmark.mPercent, bookmark.mExcerpt));
+                    bookmark.mChapterTitle, bookmarkPercent(bookmark), bookmark.mExcerpt));
         }
         if (list.isEmpty()) {
             names.add(getString(R.string.bookmark_empty));
@@ -1321,6 +1336,23 @@ public class ReaderActivity extends AppCompatActivity {
         });
         dialog.show();
         UiStyle.styleDialog(dialog, palette());
+    }
+
+    /**
+     * 书签的进度百分比：旧版数据损坏时存进去的 percent 是 0 或越界值，
+     * 这里按「章节起始偏移 + 章内偏移」重算，位置本身是好的。
+     */
+    private double bookmarkPercent(BookmarkService.Bookmark bookmark) {
+        if (bookmark.mPercent > 0 && bookmark.mPercent <= 100) {
+            return bookmark.mPercent;
+        }
+        if (mChapters.isEmpty() || mFullText.isEmpty()) {
+            return 0;
+        }
+        int index = Math.min(Math.max(0, bookmark.mChapterIndex), mChapters.size() - 1);
+        Chapter chapter = mChapters.get(index);
+        int offset = Math.min(Math.max(0, bookmark.mCharOffset), chapter.mCharEnd - chapter.mCharStart);
+        return (double) (chapter.mCharStart + offset) / mFullText.length() * 100;
     }
 
     /** 当前页是否已有书签 */

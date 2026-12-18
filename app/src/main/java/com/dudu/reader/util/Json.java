@@ -1,5 +1,6 @@
 package com.dudu.reader.util;
 
+import java.math.BigDecimal;
 import java.util.*;
 
 /**
@@ -18,7 +19,8 @@ public final class Json {
     private static void write(Object v, StringBuilder b) {
         if (v == null) { b.append("null"); return; }
         if (v instanceof String) { quote((String) v, b); return; }
-        if (v instanceof Boolean || v instanceof Number) { b.append(v); return; }
+        if (v instanceof Boolean) { b.append(v); return; }
+        if (v instanceof Number) { writeNumber((Number) v, b); return; }
         if (v instanceof Map) {
             b.append('{');
             boolean first = true;
@@ -44,6 +46,28 @@ public final class Json {
             return;
         }
         quote(String.valueOf(v), b);
+    }
+
+    /**
+     * 数字输出：整数值按整数写，小数用普通十进制写。
+     * 不能直接用 Double.toString，大数会变成 1.797247138725E12 这种科学计数法，
+     * 写进 books.json 后时间戳、字数这类字段会被读坏。
+     */
+    private static void writeNumber(Number n, StringBuilder b) {
+        if (n instanceof Double || n instanceof Float) {
+            double d = n.doubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d)) {
+                b.append('0');
+                return;
+            }
+            if (d == Math.rint(d) && Math.abs(d) < 9007199254740992.0) {
+                b.append((long) d);
+                return;
+            }
+            b.append(BigDecimal.valueOf(d).toPlainString());
+            return;
+        }
+        b.append(n);
     }
 
     private static void quote(String s, StringBuilder b) {
@@ -158,8 +182,14 @@ public final class Json {
         }
         Double number() {
             int start = i;
-            while (i < s.length() && (Character.isDigit(s.charAt(i)) ||
-                   s.charAt(i) == '-' || s.charAt(i) == '.' || s.charAt(i) == 'e')) i++;
+            while (i < s.length() && (Character.isDigit(s.charAt(i))
+                    || s.charAt(i) == '-' || s.charAt(i) == '+' || s.charAt(i) == '.'
+                    || s.charAt(i) == 'e' || s.charAt(i) == 'E')) i++;
+            if (i == start) {
+                // 非法字符兜底：吃掉一个字符，保证解析循环一定前进，不会卡死
+                i++;
+                return 0.0;
+            }
             try { return Double.valueOf(s.substring(start, i)); }
             catch (Exception e) { return 0.0; }
         }

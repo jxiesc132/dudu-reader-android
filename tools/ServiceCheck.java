@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /** 纯 JDK 功能校验：书架持久化 + 目录解析 + 进度定位 + 手动注音覆盖 */
@@ -134,6 +135,74 @@ public class ServiceCheck {
         Object back = Json.parse(Json.stringify(m));
         ok("JSON 中文/转义往返", "测试\"引号\"\n换行".equals(Json.asMap(back).get("标题"))
                 && 42 == Json.num(Json.asMap(back).get("n")));
+
+        // 大数往返：时间戳、字数这类 13 位整数不能写成 1.797486718458E12 科学计数法，
+        // 旧版就是这样把 books.json 写坏，导致 totalChars 丢失、进度百分比一直 0 或乱跳
+        Map<String, Object> big = new LinkedHashMap<>();
+        big.put("addedAt", 1797245917349L);
+        big.put("totalChars", 3256617L);
+        big.put("size", 12207946.0);
+        big.put("ratio", 0.7862798224878157);
+        String bigJson = Json.stringify(big);
+        ok("大整数不写成科学计数法", !bigJson.contains("E")
+                && !bigJson.matches(".*\\d[eE][+-]?\\d.*"), bigJson);
+        Map<String, Object> bigBack = Json.asMap(Json.parse(bigJson));
+        ok("大整数往返值不变", 1797245917349L == Json.num(bigBack.get("addedAt"))
+                && 3256617L == Json.num(bigBack.get("totalChars"))
+                && 12207946L == Json.num(bigBack.get("size")));
+        ok("小数往返值不变", Math.abs(Json.dbl(bigBack.get("ratio")) - 0.7862798224878157) < 1e-12);
+        // 旧版写出的坏文件里带大写 E 科学计数法，读的时候不能挂死
+        List<Object> sci = Json.asList(Json.parse("[1.5E3, 1E+12, 1.797486718458E12]"));
+        ok("大写 E 科学计数法可解析", sci.size() == 3 && 1500 == Json.num(sci.get(0))
+                && 1000000000000L == Json.num(sci.get(1))
+                && 1797486718458L == Json.num(sci.get(2)), sci.toString());
+        ok("损坏的键值不卡死", Json.asMap(Json.parse("{\"a\":}")).size() == 1
+                && Json.asList(Json.parse("[1.5E3")).size() == 1);
+
+        // 旧版写坏的 books.json 自愈：残键 E12, / E7, / lChars 清掉，totalChars 从正文补，
+        // 时间戳从 id 与进度文件还原，进度文案按章节偏移重算
+        Path brokenDir = tmp.resolve("broken");
+        Files.createDirectories(brokenDir.resolve("files"));
+        String brokenText = "第1章 起\n正文一\n\n第2章 承\n正文二\n";
+        Files.write(brokenDir.resolve("files").resolve("bk_1797245917349_3962.txt"),
+                brokenText.getBytes(StandardCharsets.UTF_8));
+        String brokenJson = "[{\"id\":\"bk_1797245917349_3962\",\"title\":\"坏数据\","
+                + "\"fileName\":\"坏数据.txt\",\"textPath\":\"p\",\"encoding\":\"utf-8\","
+                + "\"fileSize\":1.220794,\"E7,\":0.0,\"addedAt\":1.797245917349,"
+                + "\"E12,\":true,\"lastReadAt\":1.797562215049,\"lChars\":10,"
+                + "\"progressText\":\"0.0%\",\"chapterCount\":2}]";
+        Files.write(brokenDir.resolve("books.json"), brokenJson.getBytes(StandardCharsets.UTF_8));
+        List<Chapter> brokenChapters = TextParser.parse(brokenText);
+        int secondStart = brokenChapters.size() > 1 ? brokenChapters.get(1).mCharStart : 0;
+        Files.write(brokenDir.resolve("progress_bk_1797245917349_3962.json"),
+                ("{\"chapterIndex\":1,\"charOffset\":0,\"percent\":0.0}").getBytes(StandardCharsets.UTF_8));
+        BookService brokenSvc = new BookService(brokenDir.toString());
+        BookService.Book healed = brokenSvc.getBook("bk_1797245917349_3962");
+        String healedRaw = new String(Files.readAllBytes(brokenDir.resolve("books.json")),
+                StandardCharsets.UTF_8);
+        ok("坏数据清掉残键", healed != null && !healedRaw.contains("\"E12,\"")
+                && !healedRaw.contains("\"E7,\"") && !healedRaw.contains("\"lChars\""));
+        ok("totalChars 从正文补回", healed != null && healed.mTotalChars == brokenText.length(),
+                healed == null ? "null" : String.valueOf(healed.mTotalChars));
+        ok("导入时间从 id 还原", healed != null && healed.mAddedAt == 1797245917349L,
+                healed == null ? "null" : String.valueOf(healed.mAddedAt));
+        ok("最近阅读时间按尾数还原", healed != null && healed.mLastReadAt == 1797562215049L,
+                healed == null ? "null" : String.valueOf(healed.mLastReadAt));
+        ok("文件体积按尾数还原", healed != null && healed.mFileSize == 12207940L,
+                healed == null ? "null" : String.valueOf(healed.mFileSize));
+        double expectPercent = brokenText.isEmpty() ? 0 : (double) secondStart / brokenText.length() * 100;
+        ok("进度文案按位置重算", healed != null && String.format(Locale.ROOT, "%.1f%%",
+                expectPercent).equals(healed.mProgressText),
+                healed == null ? "null" : healed.mProgressText);
+        BookService.Progress healedProgress = brokenSvc.getProgress("bk_1797245917349_3962");
+        ok("进度文件 percent 同步修正", Math.abs(healedProgress.mPercent - expectPercent) < 1e-9,
+                String.valueOf(healedProgress.mPercent));
+        // 自愈结果再读一次不再变化（不会每次刷新书架都重写）
+        String healedOnce = healedRaw;
+        brokenSvc.getBooks();
+        String healedTwice = new String(Files.readAllBytes(brokenDir.resolve("books.json")),
+                StandardCharsets.UTF_8);
+        ok("自愈后书架稳定不再重写", healedOnce.equals(healedTwice));
 
         // 字体文件识别与命名
         ok("TTF 魔数识别", "ttf".equals(FontFiles.sniff(new byte[]{0, 1, 0, 0})));
