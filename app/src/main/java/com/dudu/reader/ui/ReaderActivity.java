@@ -156,7 +156,7 @@ public class ReaderActivity extends AppCompatActivity {
     private int mBottomBarPad;
     /** 底部信息行：时间与电量 */
     private TextView mTimeLabel;
-    private TextView mBatteryLabel;
+    private BatteryView mBatteryLabel;
     /** 电量变化广播接收器 */
     private BroadcastReceiver mBatteryReceiver;
     /** 整分钟刷新时间的定时任务 */
@@ -351,7 +351,7 @@ public class ReaderActivity extends AppCompatActivity {
         mTimeLabel.setText(DateFormat.format("HH:mm", new Date()));
     }
 
-    /** 按电量广播写底部电量标签 */
+    /** 按电量广播刷新底部电池图标 */
     private void updateBattery(Intent intent) {
         if (mBatteryLabel == null || intent == null) {
             return;
@@ -359,10 +359,10 @@ public class ReaderActivity extends AppCompatActivity {
         int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
         int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
         if (level < 0 || scale <= 0) {
-            mBatteryLabel.setText("");
+            mBatteryLabel.setLevel(-1);
             return;
         }
-        mBatteryLabel.setText(Math.round(level * 100f / scale) + "%");
+        mBatteryLabel.setLevel(Math.round(level * 100f / scale));
     }
 
     /** 按设置显示或隐藏底部的时间与电量 */
@@ -1609,7 +1609,7 @@ public class ReaderActivity extends AppCompatActivity {
         mChapterLabel.setTextColor(palette.mSub);
         mPageLabel.setTextColor(palette.mSub);
         mTimeLabel.setTextColor(palette.mSub);
-        mBatteryLabel.setTextColor(palette.mSub);
+        mBatteryLabel.setColor(palette.mSub);
         mContentView.setTypeface(mFonts.typefaceOf(mSettings.getFontFamily()));
         styleTopBarButtons();
         // 设置层开着时跟着换色，不然弹层还是旧主题
