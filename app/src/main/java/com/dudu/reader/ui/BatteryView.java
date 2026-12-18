@@ -114,15 +114,17 @@ public class BatteryView extends View {
         mFillPaint.setColor(mColor);
         canvas.drawRoundRect(mCapRect, stroke, stroke, mFillPaint);
 
-        // 按电量填充框内底部
+        // 按电量从框内左侧向右填充
         float inset = stroke + density;
         mFillRect.set(mBodyRect.left + inset, mBodyRect.top + inset,
                 mBodyRect.right - inset, mBodyRect.bottom - inset);
         if (mLevel > 0 && !mFillRect.isEmpty()) {
-            float fillTop = mFillRect.bottom - mFillRect.height() * mLevel / 100f;
-            mFillRect.top = Math.max(mFillRect.top, fillTop);
+            float fillRight = mFillRect.left + mFillRect.width() * mLevel / 100f;
+            canvas.save();
+            canvas.clipRect(mFillRect.left, mFillRect.top, fillRight, mFillRect.bottom);
             mFillPaint.setColor((mColor & 0x00FFFFFF) | (FILL_ALPHA << 24));
             canvas.drawRoundRect(mFillRect, corner / 2f, corner / 2f, mFillPaint);
+            canvas.restore();
         }
 
         // 框内电量数字
