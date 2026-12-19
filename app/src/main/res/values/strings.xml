@@ -28,4 +28,5 @@
     <string name="model_loading">模型已下载完，正在装载到内存…</string>
     <string name="model_size">模型约 184MB，只需下载一次，之后完全离线</string>
     <string name="model_failed">模型下载失败：%1$s</string>
+    <string name="opening">正在打开…</string>
 </resources>

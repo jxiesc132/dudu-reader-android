@@ -92,6 +92,8 @@ public class ReaderActivity extends AppCompatActivity {
     private static final int CLOCK_TICK_MS = 60 * 1000;
     /** 底部信息行与导航条 / 屏幕底边的间距（dp） */
     private static final int BOTTOM_BAR_GAP_DP = 10;
+    /** 打开书后延迟预装载朗读模型的时长 */
+    private static final int PRELOAD_TTS_DELAY_MS = 1200;
     /** 底部信息行文字高度兜底（dp），布局还没量出来时用 */
     private static final int BOTTOM_BAR_TEXT_DP = 18;
     private static final int[] BG_SWATCHES = {
@@ -172,6 +174,8 @@ public class ReaderActivity extends AppCompatActivity {
     private String mFullText = "";
     /** 朗读自动翻页 */
     private AutoTurner mAutoTurner;
+    /** 打开书后延迟执行的朗读预装载任务 */
+    private final Runnable mPreloadTask = this::preloadTts;
     /** 其他章节的分页缓存，按章下标索引 */
     private final Map<Integer, List<LayoutEngine.Page>> mPageCache = new HashMap<>();
     /** 其他章节的行定义缓存，按章下标索引 */
@@ -208,6 +212,7 @@ public class ReaderActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        long openAt = SystemClock.uptimeMillis();
         super.onCreate(savedInstanceState);
         // 沉浸式：正文铺到系统栏下面，系统栏占位由 insets 回调自己补
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
@@ -219,12 +224,14 @@ public class ReaderActivity extends AppCompatActivity {
             finish();
             return;
         }
+        long tBook = SystemClock.uptimeMillis();
         mSettings = new ReaderSettings(this);
         mFonts = new FontService(this);
         mVoiceId = mSettings.getVoiceId().isEmpty() ? null : mSettings.getVoiceId();
         bindViews();
         setupWindow();
         applyTheme();
+        long tTheme = SystemClock.uptimeMillis();
         syncBottomStatus();
         String rootDir = getFilesDir().getAbsolutePath();
         mBookmark = new BookmarkService(rootDir);
@@ -233,6 +240,9 @@ public class ReaderActivity extends AppCompatActivity {
         mPinyinData = new PinyinData(new AssetsDataLoader(getAssets()));
         mEngine = new PinyinEngine(mPinyinData);
         mTts = new TtsController(this, mPinyinData);
+        long tTts = SystemClock.uptimeMillis();
+        TtsLog.i(TAG, "onCreate book=" + (tBook - openAt) + "ms theme=" + (tTheme - tBook)
+                + "ms tts=" + (tTts - tTheme) + "ms");
         mAutoTurner = new AutoTurner(new AutoTurner.Host() {
             @Override
             public List<LayoutEngine.Page> pagesOf(int chapterIndex) {
@@ -296,17 +306,8 @@ public class ReaderActivity extends AppCompatActivity {
             }
         });
 
-        // 字典解析放后台线程，避免首屏卡顿
-        new Thread(() -> {
-            // 预热失败不能让线程静默退出，否则界面永远停在空白页
-            try {
-                mEngine.annotate("预热", new PinyinEngine.Options());
-                mDict.warmUp();
-            } catch (RuntimeException e) {
-                TtsLog.w(TAG, "warmup failed: " + e);
-            }
-            runOnUiThread(this::loadBook);
-        }, "reader-warmup").start();
+        // 读正文、解析目录与拼音预热放后台线程，主线程先上屏
+        startLoadBook(openAt);
 
         setupGesture();
         setupButtons();
@@ -849,14 +850,46 @@ public class ReaderActivity extends AppCompatActivity {
         showSettings();
     }
 
-    private void loadBook() {
-        String text = mBookService.readBookText(mBook.mId);
+    /** 后台读正文并解析目录，完成后回主线程排版上屏 */
+    private void startLoadBook(long openAt) {
+        mPageLabel.setText(R.string.opening);
+        new Thread(() -> {
+            long tStart = SystemClock.uptimeMillis();
+            String text = mBookService.readBookText(mBook.mId);
+            long tRead = SystemClock.uptimeMillis();
+            List<Chapter> chapters = TextParser.parse(text);
+            long tParse = SystemClock.uptimeMillis();
+            // 预热失败不能让线程静默退出，否则界面永远停在空白页
+            try {
+                mEngine.annotate("预热", new PinyinEngine.Options());
+            } catch (RuntimeException e) {
+                TtsLog.w(TAG, "warmup failed: " + e);
+            }
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            long readMs = tRead - tStart;
+            long parseMs = tParse - tRead;
+            runOnUiThread(() -> loadBook(openAt, text, chapters, readMs, parseMs));
+            // 字典预热放最后，不挡首屏
+            try {
+                mDict.warmUp();
+            } catch (RuntimeException e) {
+                TtsLog.w(TAG, "dict warmup failed: " + e);
+            }
+        }, "reader-warmup").start();
+    }
+
+    private void loadBook(long openAt, String text, List<Chapter> chapters, long readMs, long parseMs) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        long tLayout = SystemClock.uptimeMillis();
         mFullText = text;
-        mChapters = TextParser.parse(text);
+        mChapters = chapters;
         syncChapterCount();
-        TtsLog.i(TAG, "loadBook chars=" + text.length() + " chapters=" + mChapters.size()
-                + " id=" + mBook.mId);
         if (mChapters.isEmpty()) {
+            TtsLog.i(TAG, "loadBook chars=" + text.length() + " chapters=0 id=" + mBook.mId);
             Toast.makeText(this, "这本书没有解析出内容", Toast.LENGTH_LONG).show();
             finish();
             return;
@@ -866,7 +899,11 @@ public class ReaderActivity extends AppCompatActivity {
         mChapterIndex = Math.min(Math.max(0, progress.mChapterIndex), mChapters.size() - 1);
         mIsBookLoaded = true;
         loadChapter(mChapterIndex, progress.mCharOffset);
-        preloadTts();
+        long tRender = SystemClock.uptimeMillis();
+        TtsLog.i(TAG, "loadBook chars=" + text.length() + " chapters=" + mChapters.size()
+                + " id=" + mBook.mId + " read=" + readMs + "ms parse=" + parseMs + "ms layout="
+                + (tRender - tLayout) + "ms total=" + (tRender - openAt) + "ms");
+        mHandler.postDelayed(mPreloadTask, PRELOAD_TTS_DELAY_MS);
     }
 
     /**
@@ -903,6 +940,9 @@ public class ReaderActivity extends AppCompatActivity {
      * 模型常驻约 250MB，装载约 1.8 秒；有音色说明大概率会点朗读，把装载耗时提前吃掉才划算。
      */
     private void preloadTts() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
         if (!mTts.isModelReady() || mTts.isModelLoaded()) {
             return;
         }
@@ -2045,6 +2085,7 @@ public class ReaderActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
+        mHandler.removeCallbacks(mPreloadTask);
         // 切后台不立刻回收，先预约 30 秒：回个消息就回来的话模型还在，点朗读即读。
         // 真的走远了才释放那约 250MB，下次朗读重新装载约 1.8 秒
         if (!isChangingConfigurations() && mTts != null) {
@@ -2065,6 +2106,7 @@ public class ReaderActivity extends AppCompatActivity {
     protected void onDestroy() {
         cancelHideTopBar();
         stopClock();
+        mHandler.removeCallbacksAndMessages(null);
         if (mBatteryReceiver != null) {
             unregisterReceiver(mBatteryReceiver);
             mBatteryReceiver = null;

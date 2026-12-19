@@ -187,19 +187,76 @@ public class TextParser {
             if (i < len && text.charAt(i) != '\n') {
                 continue;
             }
-            String raw = text.substring(lineStart, i);
-            Match matched = matchChapterLine(raw);
-            if (matched != null) {
-                Hit hit = new Hit(matched.mTitle, offset, offset + raw.length(),
-                        matched.mLevel, matched.mIsCandidate, matched.mNumeric);
-                hit.mId = hits.size();
-                hits.add(hit);
-                if (matched.mIsCandidate) {
-                    numeric.add(hit);
+            if (mayBeTitleLine(text, lineStart, i)) {
+                String raw = text.substring(lineStart, i);
+                Match matched = matchChapterLine(raw);
+                if (matched != null) {
+                    Hit hit = new Hit(matched.mTitle, offset, offset + raw.length(),
+                            matched.mLevel, matched.mIsCandidate, matched.mNumeric);
+                    hit.mId = hits.size();
+                    hits.add(hit);
+                    if (matched.mIsCandidate) {
+                        numeric.add(hit);
+                    }
                 }
             }
-            offset += raw.length() + 1;
+            offset += i - lineStart + 1;
             lineStart = i + 1;
+        }
+    }
+
+    /** 行裁剪空白后非空、不超标题长度上限，且首字符能作标题开头 */
+    private static boolean mayBeTitleLine(String text, int start, int end) {
+        int p = start;
+        while (p < end && isJsSpace(text.charAt(p))) {
+            p++;
+        }
+        int q = end;
+        while (q > p && isJsSpace(text.charAt(q - 1))) {
+            q--;
+        }
+        if (q <= p || q - p > MAX_TITLE_LEN) {
+            return false;
+        }
+        return isTitleHead(text.charAt(p));
+    }
+
+    /** 首字符是否可能出现在章节标题开头 */
+    private static boolean isTitleHead(char ch) {
+        switch (ch) {
+            case '第':
+            case '卷':
+            case '部':
+            case '篇':
+            case '集':
+            case '册':
+            case '序':
+            case '自':
+            case '楔':
+            case '引':
+            case '后':
+            case '尾':
+            case '终':
+            case '番':
+            case '外':
+            case '题':
+            case 'C':
+            case 'c':
+            case 'P':
+            case 'p':
+            case '一':
+            case '二':
+            case '三':
+            case '四':
+            case '五':
+            case '六':
+            case '七':
+            case '八':
+            case '九':
+            case '十':
+                return true;
+            default:
+                return ch >= '0' && ch <= '9';
         }
     }
 

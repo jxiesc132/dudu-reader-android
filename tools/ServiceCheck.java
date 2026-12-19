@@ -191,6 +191,15 @@ public class ServiceCheck {
         ok("纯数字编号目录识别", numCh.size() >= 3, String.valueOf(numCh.size()));
         ok("无目录时整本当一章", TextParser.parse("随便一段文字，没有章节标题。").size() == 1);
         ok("段首缩进归一化", TextParser.normalizeIndent("  句子一\n    句子二").contains("　　句子一"));
+        // 逐行预判跳过的只能是肯定不是标题的行：首字不是标题开头的正文行不误伤，带空白的标题仍识别
+        String longLineBook = "正" + "文".repeat(200) + "。\n" + "　　第4章 隔行\n正文。\n"
+                + "　　Chapter 5 Tail\n正文。\n" + "\uFEFF　一、附记\n正文。\n";
+        List<Chapter> longLineCh = TextParser.parse(longLineBook);
+        ok("长正文行不误当标题", longLineCh.size() == 3, String.valueOf(longLineCh.size()));
+        ok("带全角空格的标题仍识别", longLineCh.get(0).mTitle.contains("隔行"),
+                longLineCh.get(0).mTitle);
+        ok("带 BOM 的编号标题仍识别", longLineCh.size() == 3
+                && longLineCh.get(2).mTitle.contains("附记"), longLineCh.get(2).mTitle);
 
         // JSON 往返
         Map<String, Object> m = new LinkedHashMap<>();
