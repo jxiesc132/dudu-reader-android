@@ -97,6 +97,40 @@ public class ServiceCheck {
         ok("都未读时新导入的在前", "新未读".equals(sortSvc.sortByRecent().get(0).mTitle),
                 sortSvc.sortByRecent().get(0).mTitle);
 
+        // 置顶：置顶的排最前，与最近阅读时间无关；新置顶的在前；取消置顶后回到普通排序
+        sortSvc.setPinned(oldUnread.mId, true);
+        ok("置顶后排最前", "旧未读".equals(sortSvc.sortByRecent().get(0).mTitle)
+                && sortSvc.getBook(oldUnread.mId).mIsPinned, sortSvc.sortByRecent().get(0).mTitle);
+        ok("置顶时间已写入", sortSvc.getBook(oldUnread.mId).mPinnedAt > 0,
+                String.valueOf(sortSvc.getBook(oldUnread.mId).mPinnedAt));
+        Thread.sleep(5);
+        sortSvc.setPinned(newUnread.mId, true);
+        ok("新置顶的排在旧置顶前", "新未读".equals(sortSvc.sortByRecent().get(0).mTitle)
+                && "旧未读".equals(sortSvc.sortByRecent().get(1).mTitle),
+                sortSvc.sortByRecent().get(0).mTitle + "," + sortSvc.sortByRecent().get(1).mTitle);
+        // 置顶后即使读了别的书，置顶书仍在最前
+        Thread.sleep(5);
+        sortSvc.saveProgress(oldUnread.mId, new BookService.Progress());
+        ok("读过书不挤掉置顶", "新未读".equals(sortSvc.sortByRecent().get(0).mTitle)
+                && "旧未读".equals(sortSvc.sortByRecent().get(1).mTitle),
+                sortSvc.sortByRecent().get(0).mTitle + "," + sortSvc.sortByRecent().get(1).mTitle);
+        sortSvc.setPinned(newUnread.mId, false);
+        ok("取消置顶后仍按置顶分组", "旧未读".equals(sortSvc.sortByRecent().get(0).mTitle)
+                && "新未读".equals(sortSvc.sortByRecent().get(1).mTitle),
+                sortSvc.sortByRecent().get(0).mTitle + "," + sortSvc.sortByRecent().get(1).mTitle);
+        ok("取消置顶清掉置顶标记", !sortSvc.getBook(newUnread.mId).mIsPinned
+                && sortSvc.getBook(newUnread.mId).mPinnedAt == 0,
+                String.valueOf(sortSvc.getBook(newUnread.mId).mPinnedAt));
+        // 落盘后重新读，置顶状态还在
+        BookService reloadSvc = new BookService(sortDir.toString());
+        ok("置顶状态持久化", reloadSvc.getBook(oldUnread.mId).mIsPinned
+                && "旧未读".equals(reloadSvc.sortByRecent().get(0).mTitle),
+                reloadSvc.sortByRecent().get(0).mTitle);
+        sortSvc.setPinned(oldUnread.mId, false);
+        ok("全部取消置顶后回到最近活动排序", "旧未读".equals(sortSvc.sortByRecent().get(0).mTitle)
+                && !sortSvc.getBook(oldUnread.mId).mIsPinned,
+                sortSvc.sortByRecent().get(0).mTitle);
+
         // 正文落盘
         svc.saveBookFile(b1.mId, "hello 世界".getBytes(StandardCharsets.UTF_8));
         ok("正文保存到私有目录", "hello 世界".equals(svc.readBookText(b1.mId)));

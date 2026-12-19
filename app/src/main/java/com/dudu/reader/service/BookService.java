@@ -30,6 +30,8 @@ public class BookService {
         public long mFileSize;
         public long mAddedAt;
         public long mLastReadAt;
+        public boolean mIsPinned;
+        public long mPinnedAt;
         public long mTotalChars;
         public String mProgressText = "未读";
         public int mChapterCount;
@@ -44,6 +46,8 @@ public class BookService {
             map.put("fileSize", mFileSize);
             map.put("addedAt", mAddedAt);
             map.put("lastReadAt", mLastReadAt);
+            map.put("pinned", mIsPinned);
+            map.put("pinnedAt", mPinnedAt);
             map.put("totalChars", mTotalChars);
             map.put("progressText", mProgressText);
             map.put("chapterCount", mChapterCount);
@@ -63,6 +67,8 @@ public class BookService {
             book.mFileSize = Json.num(map.get("fileSize"));
             book.mAddedAt = Json.num(map.get("addedAt"));
             book.mLastReadAt = Json.num(map.get("lastReadAt"));
+            book.mIsPinned = Json.bool(map.get("pinned"));
+            book.mPinnedAt = Json.num(map.get("pinnedAt"));
             book.mTotalChars = Json.num(map.get("totalChars"));
             String progressText = Json.str(map.get("progressText"));
             if (!progressText.isEmpty()) {
@@ -332,12 +338,21 @@ public class BookService {
     }
 
     /**
-     * 最近读过或刚导入的最上面：按「最近活动时间」排，取读过时间与导入时间里更晚的那个，
+     * 置顶的排最前（新置顶的更靠前），其余按「最近活动时间」排：取读过时间与导入时间里更晚的那个，
      * 这样刚导入还没读的书（lastReadAt 为 0）也能排到最前；相同时再按导入时间倒序。
      */
     public List<Book> sortByRecent() {
         List<Book> books = getBooks();
         books.sort((a, b) -> {
+            if (a.mIsPinned != b.mIsPinned) {
+                return a.mIsPinned ? -1 : 1;
+            }
+            if (a.mIsPinned) {
+                if (a.mPinnedAt != b.mPinnedAt) {
+                    return Long.compare(b.mPinnedAt, a.mPinnedAt);
+                }
+                return Long.compare(b.mAddedAt, a.mAddedAt);
+            }
             long activeA = Math.max(a.mLastReadAt, a.mAddedAt);
             long activeB = Math.max(b.mLastReadAt, b.mAddedAt);
             if (activeA != activeB) {
@@ -346,6 +361,14 @@ public class BookService {
             return Long.compare(b.mAddedAt, a.mAddedAt);
         });
         return books;
+    }
+
+    /** 置顶 / 取消置顶；置顶时记下置顶时间，新置顶的排在前面 */
+    public void setPinned(String bookId, boolean isPinned) {
+        Map<String, Object> patch = new LinkedHashMap<>();
+        patch.put("pinned", isPinned);
+        patch.put("pinnedAt", isPinned ? System.currentTimeMillis() : 0L);
+        updateBook(bookId, patch);
     }
 
     public Book getBook(String id) {

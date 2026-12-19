@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">嘟嘟阅读</string>
     <string name="import_book">导入书籍</string>
+    <string name="pin_tag">置顶</string>
     <string name="empty_shelf">书架还是空的，点下面「导入书籍」导一本进来</string>
     <string name="toc">目录</string>
     <string name="settings">设置</string>

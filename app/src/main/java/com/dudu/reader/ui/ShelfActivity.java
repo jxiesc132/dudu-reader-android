@@ -17,6 +17,7 @@ import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.WindowCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -104,6 +105,23 @@ public class ShelfActivity extends AppCompatActivity {
         Intent intent = new Intent(ShelfActivity.this, ReaderActivity.class);
         intent.putExtra("bookId", book.mId);
         startActivity(intent);
+    }
+
+    /** 长按书籍卡片：置顶 / 取消置顶 */
+    private void showPinDialog(BookService.Book book) {
+        boolean isPin = !book.mIsPinned;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(book.mTitle)
+                .setMessage(isPin ? "把这本书置顶到书架最前？" : "取消置顶后，这本书按最近阅读排序")
+                .setPositiveButton(isPin ? "置顶" : "取消置顶", (d, w) -> {
+                    mBookService.setPinned(book.mId, isPin);
+                    Toast.makeText(this, isPin ? "已置顶" : "已取消置顶", Toast.LENGTH_SHORT).show();
+                    refresh();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        UiStyle.styleDialog(dialog, mPalette != null ? mPalette : Theme.paletteOf("paper"));
     }
 
     /** 按当前主题刷书架：底色、顶栏、标题、卡片、导入按钮 */
@@ -270,7 +288,13 @@ public class ShelfActivity extends AppCompatActivity {
             holder.mTitle.setTextColor(palette.mFg);
             holder.mMeta.setText(BookService.shelfMeta(book));
             holder.mMeta.setTextColor(palette.mSub);
+            holder.mPin.setVisibility(book.mIsPinned ? View.VISIBLE : View.GONE);
+            holder.mPin.setTextColor(palette.mRuby);
             holder.itemView.setOnClickListener(v -> openBook(book));
+            holder.itemView.setOnLongClickListener(v -> {
+                showPinDialog(book);
+                return true;
+            });
         }
 
         @Override
@@ -283,12 +307,14 @@ public class ShelfActivity extends AppCompatActivity {
 
             private final ImageView mIcon;
             private final TextView mTitle;
+            private final TextView mPin;
             private final TextView mMeta;
 
             VH(View view) {
                 super(view);
                 mIcon = view.findViewById(R.id.bookIcon);
                 mTitle = view.findViewById(R.id.bookTitle);
+                mPin = view.findViewById(R.id.bookPin);
                 mMeta = view.findViewById(R.id.bookMeta);
             }
         }
