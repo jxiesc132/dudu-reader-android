@@ -4,11 +4,8 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
 /**
- * TXT 编码探测：按 BOM 优先，其次在 UTF-8 / GBK / UTF-16 之间挑替换符最少的一种。
- *
- * <p>只靠「UTF-8 有替换符就试 GBK」不够：中文 TXT 里有 UTF-16LE（带 BOM）、
- * UTF-16BE、GB18030 等情况，UTF-16 按单字节解码后替换符反而比 GBK 少，
- * 会被误判成 GBK 而整本乱码。BOM 是最可靠的信号，必须最先判断。
+ * TXT 编码探测：按 BOM 优先，其次在候选编码里挑可疑字符最少的一种；
+ * 已按错编码解出来的乱码文本按 UTF-16LE → UTF-8 还原。
  *
  * @author AI-Generated
  */
@@ -17,10 +14,16 @@ public final class TextDecoder {
     private static final String CHARSET_GBK = "GBK";
     private static final String CHARSET_GB18030 = "GB18030";
     private static final char REPLACEMENT = '\uFFFD';
-    /** 候选编码在替换符数量相同时的优先级，靠前的优先 */
+    /** 候选编码在得分相同时的优先级，靠前的优先 */
     private static final String[] CANDIDATES = {
             "UTF-8", CHARSET_GB18030, CHARSET_GBK, "Big5", "UTF-16LE", "UTF-16BE"
     };
+    /** 乱码判定最多检查的字符数 */
+    private static final int SAMPLE_CHARS = 4096;
+    /** 可疑字符占比上限（千分之） */
+    private static final int BROKEN_PERMILLE = 50;
+    private static final char PUA_START = '\uE000';
+    private static final char PUA_END = '\uF8FF';
 
     private TextDecoder() {
     }
@@ -48,7 +51,7 @@ public final class TextDecoder {
             } catch (RuntimeException e) {
                 continue;
             }
-            int bad = countReplacement(text);
+            int bad = badScore(text);
             if (bad == 0) {
                 return text;
             }
@@ -58,6 +61,38 @@ public final class TextDecoder {
             }
         }
         return best;
+    }
+
+    /** 文本是否像按错编码解出来的乱码 */
+    public static boolean isBroken(String text) {
+        if (text == null || text.isEmpty()) {
+            return false;
+        }
+        int len = Math.min(text.length(), SAMPLE_CHARS);
+        int bad = 0;
+        for (int i = 0; i < len; i++) {
+            if (isSuspicious(text, i)) {
+                bad++;
+            }
+        }
+        return (long) bad * 1000 > (long) len * BROKEN_PERMILLE;
+    }
+
+    /** 还原乱码文本；不像乱码或还原后仍像乱码时原样返回 */
+    public static String repair(String text) {
+        if (text == null || text.isEmpty()) {
+            return text == null ? "" : text;
+        }
+        if (!isBroken(text)) {
+            return text;
+        }
+        String fixed;
+        try {
+            fixed = new String(text.getBytes(StandardCharsets.UTF_16LE), StandardCharsets.UTF_8);
+        } catch (RuntimeException e) {
+            return text;
+        }
+        return isBroken(fixed) ? text : fixed;
     }
 
     /** 按 BOM 判定编码；无 BOM 返回 null */
@@ -75,7 +110,18 @@ public final class TextDecoder {
         return null;
     }
 
-    /** 统计替换符数量，作为编码是否选对的度量 */
+    /** 可疑字符总数：替换符、私用区、控制字符、未配对代理项 */
+    private static int badScore(String text) {
+        int bad = 0;
+        for (int i = 0; i < text.length(); i++) {
+            if (isSuspicious(text, i)) {
+                bad++;
+            }
+        }
+        return bad;
+    }
+
+    /** 统计替换符数量 */
     public static int countReplacement(String text) {
         int count = 0;
         for (int i = 0; i < text.length(); i++) {
@@ -84,5 +130,23 @@ public final class TextDecoder {
             }
         }
         return count;
+    }
+
+    /** 第 index 个字符是否可疑 */
+    private static boolean isSuspicious(String text, int index) {
+        char c = text.charAt(index);
+        if (c == REPLACEMENT || (c >= PUA_START && c <= PUA_END)) {
+            return true;
+        }
+        if (c < 0x20 && c != '\n' && c != '\r' && c != '\t') {
+            return true;
+        }
+        if (Character.isHighSurrogate(c)) {
+            return index + 1 >= text.length() || !Character.isLowSurrogate(text.charAt(index + 1));
+        }
+        if (Character.isLowSurrogate(c)) {
+            return index == 0 || !Character.isHighSurrogate(text.charAt(index - 1));
+        }
+        return false;
     }
 }

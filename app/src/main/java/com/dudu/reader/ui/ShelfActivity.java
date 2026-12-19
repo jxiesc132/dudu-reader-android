@@ -259,7 +259,7 @@ public class ShelfActivity extends AppCompatActivity {
             holder.mIcon.setImageTintList(ColorStateList.valueOf(palette.mFg));
             holder.mTitle.setText(book.mTitle);
             holder.mTitle.setTextColor(palette.mFg);
-            holder.mMeta.setText(book.mChapterCount + " 章 · " + book.mProgressText);
+            holder.mMeta.setText(BookService.shelfMeta(book));
             holder.mMeta.setTextColor(palette.mSub);
             holder.itemView.setOnClickListener(v -> {
                 Intent intent = new Intent(ShelfActivity.this, ReaderActivity.class);

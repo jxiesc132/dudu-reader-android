@@ -487,10 +487,29 @@ public class BookService {
                     return "";
                 }
             }
-            return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
+            String text = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
+            String repaired = TextDecoder.repair(text);
+            if (!repaired.equals(text)) {
+                Files.write(path, repaired.getBytes(StandardCharsets.UTF_8));
+                return repaired;
+            }
+            return text;
         } catch (IOException ignored) {
             return "";
         }
+    }
+
+    /** 书籍格式：取文件名扩展名的大写形式（TXT / EPUB / DOCX / MOBI / AZW3），取不到返回空串 */
+    public static String formatOf(String fileName) {
+        String ext = BookParser.extOf(fileName);
+        return ext.isEmpty() ? "" : ext.toUpperCase(Locale.ROOT);
+    }
+
+    /** 书架卡片副标题：章数 · 进度 · 格式 */
+    public static String shelfMeta(Book book) {
+        String meta = book.mChapterCount + " 章 · " + book.mProgressText;
+        String format = formatOf(book.mFileName);
+        return format.isEmpty() ? meta : meta + " · " + format;
     }
 
     /**

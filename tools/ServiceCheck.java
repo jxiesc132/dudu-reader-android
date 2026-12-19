@@ -204,6 +204,52 @@ public class ServiceCheck {
                 StandardCharsets.UTF_8);
         ok("自愈后书架稳定不再重写", healedOnce.equals(healedTwice));
 
+        // 编码探测与乱码修复：原 UTF-8 里带一两个坏字节（偶数长度）时不能误选 UTF-16LE
+        String plain = "第一章 张家庄\n正文内容。\n";
+        ok("正常 UTF-8 原样解出", plain.equals(TextDecoder.decode(plain.getBytes(StandardCharsets.UTF_8))));
+        ok("GBK 中文解出", plain.equals(TextDecoder.decode(plain.getBytes("GBK"))));
+        ok("正常中文不判乱码", !TextDecoder.isBroken(plain));
+        ok("emoji 不判乱码", !TextDecoder.isBroken("正文😀😀结束"));
+        String withBad = plain + "\uFFFD\uFFFD";
+        byte[] badBytes = withBad.getBytes(StandardCharsets.UTF_8);
+        ok("样本长度为偶数", badBytes.length % 2 == 0, String.valueOf(badBytes.length));
+        ok("含坏字节的 UTF-8 仍选 UTF-8", withBad.equals(TextDecoder.decode(badBytes)),
+                TextDecoder.decode(badBytes).substring(0, Math.min(8, withBad.length())));
+        // 被错按 UTF-16LE 解出来的乱码：能判出来，也能还原
+        String mojibake = new String(plain.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_16LE);
+        ok("UTF-16LE 乱码可判出", TextDecoder.isBroken(mojibake), mojibake);
+        ok("乱码还原回原文", plain.equals(TextDecoder.repair(mojibake)), TextDecoder.repair(mojibake));
+        ok("乱码还原幂等", TextDecoder.repair(plain).equals(plain));
+        ok("非乱码不动", plain.equals(TextDecoder.repair(plain)));
+        // 书架副标题带格式
+        ok("格式取扩展名大写", "AZW3".equals(BookService.formatOf("大国航空.azw3"))
+                && "TXT".equals(BookService.formatOf("测试书.txt")) && "EPUB".equals(BookService.formatOf("晚明.EPUB")));
+        ok("无扩展名格式为空", BookService.formatOf("无扩展名").isEmpty() && BookService.formatOf(null).isEmpty());
+        BookService.Book metaBook = new BookService.Book();
+        metaBook.mChapterCount = 12;
+        metaBook.mProgressText = "12.5%";
+        metaBook.mFileName = "测试书.txt";
+        ok("书架副标题带格式", "12 章 · 12.5% · TXT".equals(BookService.shelfMeta(metaBook)),
+                BookService.shelfMeta(metaBook));
+        metaBook.mFileName = "无扩展名";
+        ok("无格式时副标题不变", "12 章 · 12.5%".equals(BookService.shelfMeta(metaBook)),
+                BookService.shelfMeta(metaBook));
+        metaBook.mFileName = "晚明.epub";
+        metaBook.mProgressText = "未读";
+        ok("未读副标题带格式", "12 章 · 未读 · EPUB".equals(BookService.shelfMeta(metaBook)),
+                BookService.shelfMeta(metaBook));
+        // 读到乱码正文时自动还原并回写
+        Path mojibakeDir = tmp.resolve("mojibake");
+        Files.createDirectories(mojibakeDir);
+        BookService mojibakeSvc = new BookService(mojibakeDir.toString());
+        mojibakeSvc.saveBookFile("bk_mojibake", mojibake.getBytes(StandardCharsets.UTF_8));
+        String fixedRead = mojibakeSvc.readBookText("bk_mojibake");
+        String fixedRaw = new String(Files.readAllBytes(mojibakeDir.resolve("files").resolve("bk_mojibake.txt")),
+                StandardCharsets.UTF_8);
+        ok("读乱码正文自动还原", plain.equals(fixedRead), fixedRead);
+        ok("还原后回写文件", plain.equals(fixedRaw), fixedRaw);
+        ok("正常正文原样读出", plain.equals(mojibakeSvc.readBookText("bk_mojibake")));
+
         // 字体文件识别与命名
         ok("TTF 魔数识别", "ttf".equals(FontFiles.sniff(new byte[]{0, 1, 0, 0})));
         ok("OTTO 识别为 otf", "otf".equals(FontFiles.sniff(new byte[]{'O', 'T', 'T', 'O'})));
