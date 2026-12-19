@@ -195,6 +195,14 @@ public class ReaderActivity extends AppCompatActivity {
     private int mTurnTargetChapter;
     /** 这次动画结束后要不要落到目标页（false = 回弹，页面不动） */
     private boolean mTurnCommit;
+    /** 跨章翻页起点章号，-1 表示当前没有待收尾的跨章翻页统计 */
+    private int mTurnFromChapter = -1;
+    /** 跨章翻页起手时刻，-1 表示不统计 */
+    private long mTurnAt = -1;
+    /** 跨章翻页起手时排目标章（wrapLines + splitPages）的耗时 */
+    private long mTurnLayoutMs;
+    /** 跨章翻页起手时渲目标页位图的耗时 */
+    private long mTurnPreviewMs;
 
     /** 跟手拖动的起手点与方向 */
     private float mDownX;
@@ -1146,30 +1154,54 @@ public class ReaderActivity extends AppCompatActivity {
             return;
         }
         if (PageFlip.ANIM_NONE.equals(anim)) {
+            long tTurn = SystemClock.uptimeMillis();
+            int fromChapter = mChapterIndex;
             loadChapter(targetChapter, isNext ? 0 : Integer.MAX_VALUE);
+            logTurnChapter(fromChapter, targetChapter, 0, 0, SystemClock.uptimeMillis() - tTurn, tTurn);
             if (isNext) {
                 Toast.makeText(this, mChapters.get(targetChapter).mTitle,
                         Toast.LENGTH_SHORT).show();
             }
             return;
         }
+        long tTurn = SystemClock.uptimeMillis();
         List<LayoutEngine.Page> pages = pagesOfChapter(targetChapter);
+        long layoutMs = SystemClock.uptimeMillis() - tTurn;
         if (pages.isEmpty()) {
+            int fromChapter = mChapterIndex;
             loadChapter(targetChapter, isNext ? 0 : Integer.MAX_VALUE);
+            logTurnChapter(fromChapter, targetChapter, 0, 0, SystemClock.uptimeMillis() - tTurn, tTurn);
             return;
         }
         if (isNext) {
             Toast.makeText(this, mChapters.get(targetChapter).mTitle, Toast.LENGTH_SHORT).show();
         }
+        mTurnFromChapter = mChapterIndex;
+        mTurnAt = tTurn;
+        mTurnLayoutMs = layoutMs;
         startTurnAnim(dir, targetChapter, isNext ? 0 : pages.size() - 1, anim);
+    }
+
+    /** 打一条跨章翻页耗时：layout 排目标章、preview 渲目标页位图、land 动画结束落页、total 起手到落页 */
+    private void logTurnChapter(int fromChapter, int toChapter, long layoutMs, long previewMs,
+                                long landMs, long startAt) {
+        TtsLog.i(TAG, "turnChapter from=" + fromChapter + " to=" + toChapter + " layout=" + layoutMs
+                + "ms preview=" + previewMs + "ms land=" + landMs + "ms block="
+                + (layoutMs + previewMs + landMs) + "ms total="
+                + (SystemClock.uptimeMillis() - startAt) + "ms");
     }
 
     /** 起手翻页动画：先把当前页与目标页各渲成一张位图，再逐帧推进度 */
     private void startTurnAnim(String dir, int chapterIndex, int targetPage, String anim) {
         int width = mContentView.getWidth();
         int height = mContentView.getHeight();
-        if (width <= 0 || height <= 0
-                || !mContentView.beginTurn(linesOfChapterPage(chapterIndex, targetPage), dir, anim)) {
+        long tPreview = SystemClock.uptimeMillis();
+        boolean began = width > 0 && height > 0
+                && mContentView.beginTurn(linesOfChapterPage(chapterIndex, targetPage), dir, anim);
+        if (mTurnAt > 0) {
+            mTurnPreviewMs = SystemClock.uptimeMillis() - tPreview;
+        }
+        if (!began) {
             landOnPage(chapterIndex, targetPage);
             return;
         }
@@ -1183,14 +1215,28 @@ public class ReaderActivity extends AppCompatActivity {
     /** 落到某章某页：跨章先取该页起始偏移再切章 */
     private void landOnPage(int chapterIndex, int targetPage) {
         if (chapterIndex != mChapterIndex) {
+            long tLand = SystemClock.uptimeMillis();
             List<LayoutEngine.Page> pages = pagesOfChapter(chapterIndex);
             int offset = pages.isEmpty() ? 0 : pages.get(
                     Math.min(Math.max(0, targetPage), pages.size() - 1)).mStart;
             loadChapter(chapterIndex, offset);
+            if (mTurnAt > 0) {
+                logTurnChapter(mTurnFromChapter, chapterIndex, mTurnLayoutMs, mTurnPreviewMs,
+                        SystemClock.uptimeMillis() - tLand, mTurnAt);
+                resetTurnStat();
+            }
             return;
         }
         mPageIndex = targetPage;
         render();
+    }
+
+    /** 跨章翻页统计归零，下一次翻页重新计时 */
+    private void resetTurnStat() {
+        mTurnFromChapter = -1;
+        mTurnAt = -1;
+        mTurnLayoutMs = 0;
+        mTurnPreviewMs = 0;
     }
 
     private void scheduleTurnFrame() {
@@ -2047,6 +2093,8 @@ public class ReaderActivity extends AppCompatActivity {
                 mTurnFrame = null;
             }
             mContentView.endTurn();
+            // 动画被打断，跨章统计也作废，免得下一次翻页把旧起手时刻算进去
+            resetTurnStat();
         }
         if (mAutoTurner != null) {
             mAutoTurner.cancel();
