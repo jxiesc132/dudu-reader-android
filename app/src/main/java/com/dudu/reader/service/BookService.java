@@ -331,12 +331,17 @@ public class BookService {
         return out;
     }
 
-    /** 最近读过的最上面，其余按导入时间倒序 */
+    /**
+     * 最近读过或刚导入的最上面：按「最近活动时间」排，取读过时间与导入时间里更晚的那个，
+     * 这样刚导入还没读的书（lastReadAt 为 0）也能排到最前；相同时再按导入时间倒序。
+     */
     public List<Book> sortByRecent() {
         List<Book> books = getBooks();
         books.sort((a, b) -> {
-            if (a.mLastReadAt != b.mLastReadAt) {
-                return Long.compare(b.mLastReadAt, a.mLastReadAt);
+            long activeA = Math.max(a.mLastReadAt, a.mAddedAt);
+            long activeB = Math.max(b.mLastReadAt, b.mAddedAt);
+            if (activeA != activeB) {
+                return Long.compare(activeB, activeA);
             }
             return Long.compare(b.mAddedAt, a.mAddedAt);
         });

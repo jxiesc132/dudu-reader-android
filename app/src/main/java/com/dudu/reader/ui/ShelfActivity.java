@@ -99,6 +99,13 @@ public class ShelfActivity extends AppCompatActivity {
         refresh();
     }
 
+    /** 打开一本书的阅读页 */
+    private void openBook(BookService.Book book) {
+        Intent intent = new Intent(ShelfActivity.this, ReaderActivity.class);
+        intent.putExtra("bookId", book.mId);
+        startActivity(intent);
+    }
+
     /** 按当前主题刷书架：底色、顶栏、标题、卡片、导入按钮 */
     private void applyTheme() {
         mPalette = new ReaderSettings(this).palette();
@@ -153,6 +160,8 @@ public class ShelfActivity extends AppCompatActivity {
             }
             Toast.makeText(this, "已导入：" + book.mTitle, Toast.LENGTH_SHORT).show();
             refresh();
+            // 导入完直接打开阅读，和书架点进去是同一条路
+            openBook(book);
         } catch (IOException e) {
             Toast.makeText(this, "导入失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
         } catch (IllegalStateException e) {
@@ -261,11 +270,7 @@ public class ShelfActivity extends AppCompatActivity {
             holder.mTitle.setTextColor(palette.mFg);
             holder.mMeta.setText(BookService.shelfMeta(book));
             holder.mMeta.setTextColor(palette.mSub);
-            holder.itemView.setOnClickListener(v -> {
-                Intent intent = new Intent(ShelfActivity.this, ReaderActivity.class);
-                intent.putExtra("bookId", book.mId);
-                startActivity(intent);
-            });
+            holder.itemView.setOnClickListener(v -> openBook(book));
         }
 
         @Override

@@ -65,6 +65,37 @@ public class ServiceCheck {
         svc.addBook(b2);
         svc.saveProgress(b2.mId, new BookService.Progress());
         ok("最近读过的排前面", "第二本".equals(svc.sortByRecent().get(0).mTitle));
+        // 刚导入还没读的书（lastReadAt 为 0）也要排在最前，不能被读过的老书压到底部
+        Thread.sleep(5);
+        BookService.Book b3 = new BookService.Book();
+        b3.mTitle = "刚导入的新书";
+        b3.mFileName = "刚导入的新书.txt";
+        svc.addBook(b3);
+        ok("刚导入没读过的书排最前", "刚导入的新书".equals(svc.sortByRecent().get(0).mTitle),
+                svc.sortByRecent().get(0).mTitle);
+        // 读过之后，它又回到最前
+        Thread.sleep(5);
+        svc.saveProgress(b2.mId, new BookService.Progress());
+        ok("读过之后重新排到最前", "第二本".equals(svc.sortByRecent().get(0).mTitle),
+                svc.sortByRecent().get(0).mTitle);
+        svc.removeBook(b3.mId);
+        // 两本都没读过时，新导入的在前（时间戳取合法值，避免 healBook 用 id 时间戳重写 addedAt）
+        Path sortDir = tmp.resolve("sortdir");
+        BookService sortSvc = new BookService(sortDir.toString());
+        BookService.Book oldUnread = new BookService.Book();
+        oldUnread.mTitle = "旧未读";
+        oldUnread.mFileName = "旧未读.txt";
+        oldUnread.mId = BookService.newId();
+        oldUnread.mAddedAt = 1797600000000L;
+        sortSvc.addBook(oldUnread);
+        BookService.Book newUnread = new BookService.Book();
+        newUnread.mTitle = "新未读";
+        newUnread.mFileName = "新未读.txt";
+        newUnread.mId = BookService.newId();
+        newUnread.mAddedAt = 1797600001000L;
+        sortSvc.addBook(newUnread);
+        ok("都未读时新导入的在前", "新未读".equals(sortSvc.sortByRecent().get(0).mTitle),
+                sortSvc.sortByRecent().get(0).mTitle);
 
         // 正文落盘
         svc.saveBookFile(b1.mId, "hello 世界".getBytes(StandardCharsets.UTF_8));
