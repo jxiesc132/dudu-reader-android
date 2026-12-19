@@ -216,6 +216,7 @@ public final class UiStyle {
             TextView text = (TextView) view;
             boolean isSub = text.getId() == android.R.id.message
                     || text.getId() == R.id.dialogSubLabel
+                    || text.getId() == R.id.dialogSubLabel2
                     || text.getId() == R.id.recordStatus;
             text.setTextColor(isSub ? palette.mSub : palette.mFg);
             return;

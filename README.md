@@ -2,9 +2,9 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.0 完整版，2026-12-19）
+## 当前状态（v1.1 正式版，2026-12-19）
 
-`bash tools/check.sh` 全绿（10 套 / 2525 条断言，失败 0），APK 已装真机验证（HONOR 300 Pro / Android 14）。
+`bash tools/check.sh` 全绿（10 套 / 2525 条断言，失败 0），正式签名 APK 已装真机验证（HONOR 300 Pro / Android 17）。
 
 **阅读**
 - 注音引擎：四档注音（不注/低频/高频/全注）、多音字定音、同字去重、手动改读音、run-length
@@ -20,7 +20,7 @@
 - 书架：导入（TXT/EPUB/DOCX/MOBI/AZW3）、查重、进度、最近活动排序（最近读过的置顶，刚导入未读的也置顶）、长按卡片置顶/取消置顶（置顶书排最前、新置顶在前、标记「置顶」）、导入后自动打开阅读、删除清理；卡片副标题为 `N 章 · 百分比 · 格式`
 - 编码探测：UTF-8 / GB18030 / GBK / Big5 / UTF-16LE / UTF-16BE 按可疑字符（替换符、私用区、控制符）评分；已被错按 UTF-16LE 解出的乱码正文在读取时自动还原并回写
 - 打开速度：进入阅读页先上「正在打开…」，读正文与目录解析放后台线程（主线程只排版渲染）；目录逐行快速预判，首字不是标题开头或超长的行直接跳过 8 个正则；朗读模型预装载延后 1.2 秒，不抢首屏（真机百万字书 5s → 0.2s 级）
-- 翻章速度：跨章翻页起手现排目标章（`wrapLines` + `splitPages`）并预渲目标页位图，动画结束落页再排一次；真机 12 本最大章 `block`（排版+预渲+落页）67–273ms，无超 300ms（`total` 含 620ms 翻卷动画，694–903ms）
+- 翻章速度：阅读时后台线程预排相邻两章（`wrapLines` + `splitPages` + 手动注音），翻章起手直接命中缓存（`layout` 0ms），落页复用缓存不再重排；真机 12 本最大章 `block`（起手+预渲+落页）39–72ms，`total` 含 620ms 翻卷动画 666–705ms
 
 **朗读（特色功能）**
 - sherpa-onnx + ZipVoice-Distill INT8 端侧克隆朗读（模型首次使用时下载，不进 APK）
@@ -47,11 +47,16 @@
 ## 构建 APK
 
 ```bash
-bash tools/build-apk.sh
+bash tools/build-apk.sh      # 调试包
+bash tools/build-release.sh  # 正式签名包（v1.1）
 ```
 
-产物：`app/build/outputs/apk/debug/app-debug.apk`（约 89 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
-装到手机：`adb install -r app/build/outputs/apk/debug/app-debug.apk`（荣耀机型需在手机上点「继续安装」+ 指纹确认）。
+调试包产物：`app/build/outputs/apk/debug/app-debug.apk`（约 89 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
+正式包产物：`build/dudu-reader-release.apk`（约 88 MB，`versionCode 2` / `versionName 1.1`）。
+正式签名：`D:/workbuddy/dudu-release/dudu-release.jks`（RSA 4096，有效期 30 年，不入库），
+密码在仓库根 `keystore.properties`（已被 `.gitignore` 忽略）；`dudu-lineage.bin` 记录「调试签名 → 发布签名」轮换，
+Android 13+ 用发布签名、Android 7~12 沿用调试签名，所以已装的调试版可直接覆盖升级（保留数据）。
+装到手机：`adb install -r build/dudu-reader-release.apk`（荣耀机型需在手机上点「继续安装」+ 指纹确认）。
 也可双击 `D:/AndroidStudio/bin/studio64.exe` 打开 IDE。
 
 ## 自检（不需要 Android SDK）

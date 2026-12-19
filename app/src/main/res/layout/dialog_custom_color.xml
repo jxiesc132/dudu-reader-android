@@ -31,7 +31,7 @@
         </HorizontalScrollView>
 
         <TextView
-            android:id="@+id/dialogSubLabel"
+            android:id="@+id/dialogSubLabel2"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="前景色（正文颜色）"

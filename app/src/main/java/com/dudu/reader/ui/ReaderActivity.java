@@ -68,9 +68,12 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 阅读页：章节分页、四档注音、多音字点选、字号与主题切换、点击三区翻页、翻页动画、
@@ -96,6 +99,8 @@ public class ReaderActivity extends AppCompatActivity {
     private static final int PRELOAD_TTS_DELAY_MS = 1200;
     /** 底部信息行文字高度兜底（dp），布局还没量出来时用 */
     private static final int BOTTOM_BAR_TEXT_DP = 18;
+    /** 其他章节的缓存上限（章数） */
+    private static final int CACHE_CHAPTERS = 5;
     private static final int[] BG_SWATCHES = {
             0xFFF6F0E2, 0xFFC7EDCC, 0xFFDCE7D8, 0xFFEADFC8, 0xFFFFFFFF, 0xFF1C1E1F,
             0xFFF2F2F7, 0xFFE8F0FE, 0xFFFDF2E9, 0xFFEDE7F6, 0xFFE0F2F1, 0xFF212121
@@ -176,10 +181,28 @@ public class ReaderActivity extends AppCompatActivity {
     private AutoTurner mAutoTurner;
     /** 打开书后延迟执行的朗读预装载任务 */
     private final Runnable mPreloadTask = this::preloadTts;
-    /** 其他章节的分页缓存，按章下标索引 */
-    private final Map<Integer, List<LayoutEngine.Page>> mPageCache = new HashMap<>();
     /** 其他章节的行定义缓存，按章下标索引 */
     private final Map<Integer, List<LayoutEngine.Line>> mLineCache = new HashMap<>();
+    /** 其他章节的手动注音缓存，按章下标索引 */
+    private final Map<Integer, Map<Integer, String>> mManualCache = new HashMap<>();
+    /** 其他章节的分页缓存，按章下标索引，超出上限时淘汰最久未用的章 */
+    private final Map<Integer, List<LayoutEngine.Page>> mPageCache =
+            new LinkedHashMap<Integer, List<LayoutEngine.Page>>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Integer, List<LayoutEngine.Page>> eldest) {
+                    if (size() <= CACHE_CHAPTERS) {
+                        return false;
+                    }
+                    mLineCache.remove(eldest.getKey());
+                    mManualCache.remove(eldest.getKey());
+                    return true;
+                }
+            };
+    /** 预排邻章的单线程池 */
+    private final ExecutorService mPrefetchExecutor =
+            Executors.newSingleThreadExecutor(r -> new Thread(r, "reader-prefetch"));
+    /** 预排代号：每次重排自增，后台结果回来时代号不符就丢弃 */
+    private volatile int mPrefetchGen = 0;
 
     /** 翻页动画进行中：这段时间里忽略点击，避免连点翻两页 */
     private boolean mIsTurning = false;
@@ -999,9 +1022,17 @@ public class ReaderActivity extends AppCompatActivity {
         });
     }
 
-    /** 载入章节并重排，charOffset 为章内字符偏移 */
+    /** 载入章节并重排，charOffset 为章内字符偏移；缓存里有该章排版时直接复用 */
     private void loadChapter(int chapterIndex, int charOffset) {
-        mChapterIndex = Math.min(Math.max(0, chapterIndex), mChapters.size() - 1);
+        int idx = Math.min(Math.max(0, chapterIndex), mChapters.size() - 1);
+        List<LayoutEngine.Page> cached = idx == mChapterIndex ? null : mPageCache.get(idx);
+        if (cached != null) {
+            int page = LayoutEngine.pageIndexOf(cached, Math.max(0, charOffset));
+            if (switchToCachedChapter(idx, page)) {
+                return;
+            }
+        }
+        mChapterIndex = idx;
         mChapterText = chapterTextOf(mChapterIndex);
         repaginate(charOffset);
     }
@@ -1020,13 +1051,92 @@ public class ReaderActivity extends AppCompatActivity {
         mCap = buildCapacity();
         mPageCache.clear();
         mLineCache.clear();
+        mManualCache.clear();
+        mPrefetchGen++;
         Chapter chapter = mChapters.get(mChapterIndex);
-        int titleParagraphs = LayoutEngine.titleBlockParagraphs(mChapterText, chapter.mTitle);
-        mLineDefs = LayoutEngine.wrapLines(mChapterText, mCap, -1, false, true, titleParagraphs);
-        mPages = LayoutEngine.splitPages(mChapterText, mCap, mLineDefs);
-        mManualPinyin = mBookService.manualPinyinOf(mBook.mId, mChapterIndex);
+        ChapterLayout layout = layoutChapter(mChapterIndex, chapter.mTitle, mChapterText,
+                mCap, mBook.mId);
+        mLineDefs = layout.mLines;
+        mPages = layout.mPages;
+        mManualPinyin = layout.mManual;
         mPageIndex = LayoutEngine.pageIndexOf(mPages, Math.max(0, charOffset));
         render();
+        prefetchNeighbor();
+    }
+
+    /** 排一章：行定义、分页与手动注音 */
+    private ChapterLayout layoutChapter(int chapterIndex, String title, String text,
+                                        LayoutEngine.Capacity cap, String bookId) {
+        int titleParagraphs = LayoutEngine.titleBlockParagraphs(text, title);
+        List<LayoutEngine.Line> lines = LayoutEngine.wrapLines(text, cap, -1, false, true, titleParagraphs);
+        List<LayoutEngine.Page> pages = LayoutEngine.splitPages(text, cap, lines);
+        Map<Integer, String> manual = mBookService.manualPinyinOf(bookId, chapterIndex);
+        return new ChapterLayout(lines, pages, manual);
+    }
+
+    /** 后台预排当前章的相邻两章 */
+    private void prefetchNeighbor() {
+        prefetchAround(mChapterIndex);
+    }
+
+    /** 后台预排某章前后各一章，翻章时直接命中缓存 */
+    private void prefetchAround(int center) {
+        if (mChapters.isEmpty() || mFullText.isEmpty() || mCap == null
+                || mPrefetchExecutor.isShutdown()) {
+            return;
+        }
+        int gen = mPrefetchGen;
+        LayoutEngine.Capacity cap = mCap;
+        String fullText = mFullText;
+        String bookId = mBook.mId;
+        for (int delta = 1; delta >= -1; delta -= 2) {
+            int chapterIndex = center + delta;
+            if (chapterIndex < 0 || chapterIndex >= mChapters.size()
+                    || chapterIndex == mChapterIndex || mPageCache.containsKey(chapterIndex)) {
+                continue;
+            }
+            Chapter chapter = mChapters.get(chapterIndex);
+            mPrefetchExecutor.execute(
+                    () -> prefetchChapter(gen, chapterIndex, chapter, cap, fullText, bookId));
+        }
+    }
+
+    /** 后台排一章，排完交回主线程写入缓存 */
+    private void prefetchChapter(int gen, int chapterIndex, Chapter chapter,
+                                 LayoutEngine.Capacity cap, String fullText, String bookId) {
+        if (gen != mPrefetchGen) {
+            return;
+        }
+        int start = Math.min(chapter.mCharStart, fullText.length());
+        int end = Math.min(chapter.mCharEnd, fullText.length());
+        String text = fullText.substring(start, Math.max(start, end));
+        ChapterLayout layout = layoutChapter(chapterIndex, chapter.mTitle, text, cap, bookId);
+        mHandler.post(() -> onPrefetched(gen, chapterIndex, layout));
+    }
+
+    /** 后台预排结果回到主线程，代号相符且该章尚未缓存才放入 */
+    private void onPrefetched(int gen, int chapterIndex, ChapterLayout layout) {
+        if (gen != mPrefetchGen || isFinishing() || isDestroyed()
+                || chapterIndex == mChapterIndex || mPageCache.containsKey(chapterIndex)) {
+            return;
+        }
+        mPageCache.put(chapterIndex, layout.mPages);
+        mLineCache.put(chapterIndex, layout.mLines);
+        mManualCache.put(chapterIndex, layout.mManual);
+    }
+
+    /** 某章的排版结果：行定义、分页与手动注音 */
+    private static class ChapterLayout {
+        final List<LayoutEngine.Line> mLines;
+        final List<LayoutEngine.Page> mPages;
+        final Map<Integer, String> mManual;
+
+        ChapterLayout(List<LayoutEngine.Line> lines, List<LayoutEngine.Page> pages,
+                      Map<Integer, String> manual) {
+            mLines = lines;
+            mPages = pages;
+            mManual = manual;
+        }
     }
 
     private LayoutEngine.Capacity buildCapacity() {
@@ -1066,7 +1176,11 @@ public class ReaderActivity extends AppCompatActivity {
             return new ArrayList<>();
         }
         LayoutEngine.Page page = pages.get(Math.min(Math.max(0, pageIndex), pages.size() - 1));
-        Map<Integer, String> manual = mBookService.manualPinyinOf(mBook.mId, chapterIndex);
+        Map<Integer, String> manual = mManualCache.get(chapterIndex);
+        if (manual == null) {
+            manual = mBookService.manualPinyinOf(mBook.mId, chapterIndex);
+            mManualCache.put(chapterIndex, manual);
+        }
         return buildRubyLines(chapterTextOf(chapterIndex), lines, manual, page);
     }
 
@@ -1212,14 +1326,16 @@ public class ReaderActivity extends AppCompatActivity {
                 PageFlip.ANIM_CURL.equals(anim) ? PageFlip.TAP_CURL_MS : PageFlip.TAP_TURN_MS, true);
     }
 
-    /** 落到某章某页：跨章先取该页起始偏移再切章 */
+    /** 落到某章某页：跨章时复用缓存里的排版，缓存未命中再切章重排 */
     private void landOnPage(int chapterIndex, int targetPage) {
         if (chapterIndex != mChapterIndex) {
             long tLand = SystemClock.uptimeMillis();
             List<LayoutEngine.Page> pages = pagesOfChapter(chapterIndex);
-            int offset = pages.isEmpty() ? 0 : pages.get(
-                    Math.min(Math.max(0, targetPage), pages.size() - 1)).mStart;
-            loadChapter(chapterIndex, offset);
+            if (!switchToCachedChapter(chapterIndex, targetPage)) {
+                int offset = pages.isEmpty() ? 0 : pages.get(
+                        Math.min(Math.max(0, targetPage), pages.size() - 1)).mStart;
+                loadChapter(chapterIndex, offset);
+            }
             if (mTurnAt > 0) {
                 logTurnChapter(mTurnFromChapter, chapterIndex, mTurnLayoutMs, mTurnPreviewMs,
                         SystemClock.uptimeMillis() - tLand, mTurnAt);
@@ -1229,6 +1345,31 @@ public class ReaderActivity extends AppCompatActivity {
         }
         mPageIndex = targetPage;
         render();
+    }
+
+    /** 用缓存里的排版切到目标章并把原章存回缓存，命中返回 true */
+    private boolean switchToCachedChapter(int chapterIndex, int targetPage) {
+        List<LayoutEngine.Page> pages = mPageCache.remove(chapterIndex);
+        List<LayoutEngine.Line> lines = mLineCache.remove(chapterIndex);
+        Map<Integer, String> manual = mManualCache.remove(chapterIndex);
+        if (pages == null || lines == null || pages.isEmpty()) {
+            return false;
+        }
+        if (manual == null) {
+            manual = mBookService.manualPinyinOf(mBook.mId, chapterIndex);
+        }
+        mPageCache.put(mChapterIndex, mPages);
+        mLineCache.put(mChapterIndex, mLineDefs);
+        mManualCache.put(mChapterIndex, mManualPinyin);
+        mChapterIndex = chapterIndex;
+        mChapterText = chapterTextOf(chapterIndex);
+        mPages = pages;
+        mLineDefs = lines;
+        mManualPinyin = manual;
+        mPageIndex = Math.min(Math.max(0, targetPage), pages.size() - 1);
+        render();
+        prefetchNeighbor();
+        return true;
     }
 
     /** 跨章翻页统计归零，下一次翻页重新计时 */
@@ -1835,13 +1976,11 @@ public class ReaderActivity extends AppCompatActivity {
         int start = Math.min(chapter.mCharStart, mFullText.length());
         int end = Math.min(chapter.mCharEnd, mFullText.length());
         String text = mFullText.substring(start, Math.max(start, end));
-        int titleParagraphs = LayoutEngine.titleBlockParagraphs(text, chapter.mTitle);
-        List<LayoutEngine.Line> lines = LayoutEngine.wrapLines(
-                text, mCap, -1, false, true, titleParagraphs);
-        List<LayoutEngine.Page> pages = LayoutEngine.splitPages(text, mCap, lines);
-        mPageCache.put(chapterIndex, pages);
-        mLineCache.put(chapterIndex, lines);
-        return pages;
+        ChapterLayout layout = layoutChapter(chapterIndex, chapter.mTitle, text, mCap, mBook.mId);
+        mPageCache.put(chapterIndex, layout.mPages);
+        mLineCache.put(chapterIndex, layout.mLines);
+        mManualCache.put(chapterIndex, layout.mManual);
+        return layout.mPages;
     }
 
     /** 显示某章某偏移所在的页，朗读时自动翻页走这里 */
@@ -2154,6 +2293,7 @@ public class ReaderActivity extends AppCompatActivity {
     protected void onDestroy() {
         cancelHideTopBar();
         stopClock();
+        mPrefetchExecutor.shutdownNow();
         mHandler.removeCallbacksAndMessages(null);
         if (mBatteryReceiver != null) {
             unregisterReceiver(mBatteryReceiver);
