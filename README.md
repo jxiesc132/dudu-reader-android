@@ -4,7 +4,7 @@
 
 ## 当前状态（v1.0 完整版，2026-12-19）
 
-`bash tools/check.sh` 全绿（10 套 / 2516 条断言，失败 0），APK 已装真机验证（HONOR 300 Pro / Android 14）。
+`bash tools/check.sh` 全绿（10 套 / 2522 条断言，失败 0），APK 已装真机验证（HONOR 300 Pro / Android 14）。
 
 **阅读**
 - 注音引擎：四档注音（不注/低频/高频/全注）、多音字定音、同字去重、手动改读音、run-length
@@ -16,7 +16,7 @@
 - 主题：羊皮纸 / 护眼绿 / 复古棕 / 夜间 + 自定义前景/背景/强调色，全界面统一
 - 字库：系统默认 / 导入 TTF / 删除字体
 - 书签：长按书签按钮加/删当前页；点书签按钮打开书签列表
-- 生字本：长按正文单字查释义、改读音、加入生字本；生字本页可筛选、清除已学会
+- 生字本：长按正文单字查释义、改读音、加入生字本；菜单里「查字义（新华字典）」弹窗显示拼音、部首、笔画与释义（完整字典包优先，未收录回落内置简表，弹窗内可直接收进生字本）；生字本页可筛选、清除已学会
 - 书架：导入（TXT/EPUB/DOCX/MOBI/AZW3）、查重、进度、最近活动排序（最近读过的置顶，刚导入未读的也置顶）、长按卡片置顶/取消置顶（置顶书排最前、新置顶在前、标记「置顶」）、导入后自动打开阅读、删除清理；卡片副标题为 `N 章 · 百分比 · 格式`
 - 编码探测：UTF-8 / GB18030 / GBK / Big5 / UTF-16LE / UTF-16BE 按可疑字符（替换符、私用区、控制符）评分；已被错按 UTF-16LE 解出的乱码正文在读取时自动还原并回写
 
@@ -48,7 +48,7 @@
 bash tools/build-apk.sh
 ```
 
-产物：`app/build/outputs/apk/debug/app-debug.apk`（约 84 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
+产物：`app/build/outputs/apk/debug/app-debug.apk`（约 89 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
 装到手机：`adb install -r app/build/outputs/apk/debug/app-debug.apk`（荣耀机型需在手机上点「继续安装」+ 指纹确认）。
 也可双击 `D:/AndroidStudio/bin/studio64.exe` 打开 IDE。
 
@@ -64,7 +64,7 @@ bash tools/check.sh
 | 排版差分 | 711 |
 | 渲染合成 | 200 |
 | 书架与解析 | 90 |
-| 书签与生字本 | 36 |
+| 书签与生字本 | 42 |
 | 多格式解析 | 23 |
 | MOBI 解析差分 | 42 |
 | 朗读管线 | 100 |
@@ -77,7 +77,7 @@ bash tools/check.sh
 
 ```
 app/src/main/assets/pinyin/   拼音数据（由 tools/export-dict.js 从小程序导出）
-app/src/main/assets/dict/     内置释义表（由 tools/export-defs.js 导出）
+app/src/main/assets/dict/     内置释义表 char_defs.txt（由 tools/export-defs.js 导出）+ 新华字典完整包 xinhua.dat（14809 字，由小程序 tools/dict-pack/xinhua.dat 拷入）
 app/src/main/assets/voice/    内置男女声参考音频
 app/src/main/java/com/dudu/reader/
     data/      拼音数据、注音引擎、设置、主题（纯 Java）

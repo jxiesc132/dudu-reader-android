@@ -43,13 +43,23 @@ public class LibraryCheck {
 
     private static void checkDict(DictData dict) {
         ok("内置释义表 759 字", dict.builtinSize() == 759, String.valueOf(dict.builtinSize()));
-        ok("未导入完整字典包", !dict.hasFullPack());
+        ok("内置完整字典包", dict.hasFullPack());
+        ok("完整字典包 14809 字", dict.fullPackSize() == 14809, String.valueOf(dict.fullPackSize()));
         DictData.Entry entry = dict.lookup('一');
-        ok("释义字段解析", entry != null && "yī".equals(entry.mPinyin)
-                && entry.mDef.contains("数词") && entry.mWords.size() == 3,
-                entry == null ? "null" : entry.mPinyin + "/" + entry.mDef + "/" + entry.mWords);
-        ok("未收录字返回 null", dict.lookup('翀') == null);
-        ok("部首字段解析", dict.lookup('一').mRadical.equals("一"));
+        ok("完整字典优先", entry != null && entry.mDef.startsWith("⒈数目字")
+                && dict.isFromFullPack('一'), entry == null ? "null" : entry.mDef.substring(0, 20));
+        ok("释义里的波浪号换成字", entry != null && !entry.mDef.contains("～") && entry.mDef.contains("一龙一猪"),
+                entry == null ? "null" : entry.mDef.substring(0, 60));
+        ok("释义里保留例词", entry != null && entry.mWords.size() == 3, entry == null ? "null" : entry.mWords.toString());
+        ok("部首字段解析", "一".equals(entry.mRadical) && "1".equals(entry.mStrokes),
+                entry.mRadical + "/" + entry.mStrokes);
+        DictData.Entry rare = dict.lookup('翀');
+        ok("生僻字可查", rare != null && rare.mDef.contains("向上直飞") && "羽".equals(rare.mRadical),
+                rare == null ? "null" : rare.mDef);
+        ok("拼音字母 ɡ 归一成 g", rare != null && "chōng".equals(rare.mPinyin), rare == null ? "null" : rare.mPinyin);
+        ok("完整包没收录时回落内置表", dict.lookup('丳') != null && !dict.isFromFullPack('丳')
+                && "串（古字）".equals(dict.lookup('丳').mDef), dict.lookup('丳') == null ? "null" : dict.lookup('丳').mDef);
+        ok("两边都没收录返回 null", dict.lookup('㐀') == null);
     }
 
     private static void checkBookmark(Path tmp) {
@@ -84,17 +94,17 @@ public class LibraryCheck {
         ok("重复收录不新增", !svc.add('一', "yī", "第二本"));
         VocabService.Entry entry = svc.list().get(0);
         ok("重复收录累加来源", entry.mSources.size() == 2, entry.mSources.toString());
-        ok("内置释义自动带入", entry.mDef.contains("数词"), entry.mDef);
+        ok("收录时带入新华字典释义", entry.mDef.contains("数目字"), entry.mDef);
         ok("例词带入", entry.mWords.size() == 3, entry.mWords.toString());
 
-        svc.add('翀', "chōng", "测试书");
-        VocabService.Entry rare = findEntry(svc, '翀');
+        svc.add('㐀', "qiū", "测试书");
+        VocabService.Entry rare = findEntry(svc, '㐀');
         ok("未收录字释义为空", rare != null && rare.mDef.isEmpty());
-        ok("未收录字拼音保留", rare != null && "chōng".equals(rare.mPinyin));
+        ok("未收录字拼音保留", rare != null && "qiū".equals(rare.mPinyin));
 
-        svc.update('翀', "chōng", "鸟向上飞");
-        VocabService.Entry edited = findEntry(svc, '翀');
-        ok("手写释义生效", "鸟向上飞".equals(edited.mDef));
+        svc.update('㐀', "qiū", "古同丘");
+        VocabService.Entry edited = findEntry(svc, '㐀');
+        ok("手写释义生效", "古同丘".equals(edited.mDef));
         ok("手写标记为 custom", "custom".equals(edited.defSource()));
 
         ok("补释义不覆盖手写", svc.fillMissingDefs() == 0);
@@ -111,7 +121,7 @@ public class LibraryCheck {
 
         ok("清空已学会", svc.clearLearned() == 1);
         ok("清空后只剩一个字", svc.list().size() == 1);
-        ok("删除单个字", svc.remove('翀') && svc.list().isEmpty());
+        ok("删除单个字", svc.remove('㐀') && svc.list().isEmpty());
     }
 
     private static VocabService.Entry findEntry(VocabService svc, char ch) {

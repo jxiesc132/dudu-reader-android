@@ -301,6 +301,7 @@ public class ReaderActivity extends AppCompatActivity {
             // 预热失败不能让线程静默退出，否则界面永远停在空白页
             try {
                 mEngine.annotate("预热", new PinyinEngine.Options());
+                mDict.warmUp();
             } catch (RuntimeException e) {
                 TtsLog.w(TAG, "warmup failed: " + e);
             }
@@ -1194,7 +1195,7 @@ public class ReaderActivity extends AppCompatActivity {
         }
     }
 
-    /** 单字菜单：选候选读音、关闭本字注音、收进生字本 */
+    /** 单字菜单：选候选读音、关闭本字注音、收进生字本、查字义 */
     private void showCharMenu(int charOffset) {
         if (charOffset < 0 || charOffset >= mChapterText.length()) {
             return;
@@ -1207,6 +1208,7 @@ public class ReaderActivity extends AppCompatActivity {
         }
         items.add("不注音");
         items.add(mVocab.has(ch) ? "已在生字本" : "收进生字本");
+        items.add("查字义（新华字典）");
         String title = ch + "（" + (candidates.isEmpty() ? "无读音" : join(candidates)) + "）";
         showThemed(new AlertDialog.Builder(this)
                 .setTitle(title)
@@ -1217,9 +1219,45 @@ public class ReaderActivity extends AppCompatActivity {
                         applyManualPinyin(charOffset, PinyinEngine.Options.MANUAL_OFF);
                     } else if (which == candidates.size() + 1) {
                         addToVocab(ch, charOffset);
+                    } else if (which == candidates.size() + 2) {
+                        showCharDef(ch);
                     }
                 })
                 .create());
+    }
+
+    /** 查字义：弹窗显示新华字典里的拼音、部首、笔画与释义 */
+    private void showCharDef(char ch) {
+        DictData.Entry entry = mDict.lookup(ch);
+        View panel = getLayoutInflater().inflate(R.layout.dialog_char_def, null);
+        TextView sub = panel.findViewById(R.id.dialogSubLabel);
+        TextView defView = panel.findViewById(R.id.charDefText);
+        if (entry == null || entry.mDef.isEmpty()) {
+            sub.setText("新华字典");
+            defView.setText("新华字典里没有收录「" + ch + "」");
+        } else {
+            StringBuilder buf = new StringBuilder();
+            if (!entry.mPinyin.isEmpty()) {
+                buf.append(entry.mPinyin);
+            }
+            if (!entry.mRadical.isEmpty()) {
+                buf.append(buf.length() > 0 ? " · " : "").append("部首 ").append(entry.mRadical);
+            }
+            if (!entry.mStrokes.isEmpty()) {
+                buf.append(buf.length() > 0 ? " · " : "").append(entry.mStrokes).append(" 画");
+            }
+            buf.append(" · ").append(mDict.isFromFullPack(ch) ? "新华字典" : "内置简表");
+            sub.setText(buf.toString());
+            defView.setText(entry.mDef);
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(String.valueOf(ch))
+                .setView(panel)
+                .setPositiveButton("关闭", null);
+        if (!mVocab.has(ch)) {
+            builder.setNegativeButton("收进生字本", (d, w) -> addToVocab(ch, 0));
+        }
+        showThemed(builder.create());
     }
 
     private void applyManualPinyin(int charOffset, String pinyin) {

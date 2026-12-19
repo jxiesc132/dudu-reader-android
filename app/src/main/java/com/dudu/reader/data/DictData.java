@@ -16,8 +16,8 @@ public class DictData {
 
     /** 完整字典包文件头 */
     public static final String MAGIC = "DUDU_DICT_V1";
-    /** 完整字典包文件名 */
-    public static final String PACK_NAME = "xinhua.dat";
+    /** 完整字典包文件名（assets/dict 下） */
+    public static final String PACK_NAME = "dict/xinhua.dat";
 
     /** 一个字的释义 */
     public static class Entry {
@@ -62,7 +62,22 @@ public class DictData {
             }
         }
         mFull = parsePack(mLoader.read(PACK_NAME));
+        if (!mFull.isEmpty()) {
+            mergeBuiltinWords();
+        }
         mIsLoaded = true;
+    }
+
+    /** 完整包没有例词，内置表里有的字把例词并进来 */
+    private void mergeBuiltinWords() {
+        for (Map.Entry<Character, Entry> item : mFull.entrySet()) {
+            Entry full = item.getValue();
+            Entry builtin = mBuiltin.get(item.getKey());
+            if (full.mWords.isEmpty() && builtin != null && !builtin.mWords.isEmpty()) {
+                item.setValue(new Entry(full.mChar, full.mPinyin, full.mRadical, full.mStrokes,
+                        full.mDef, builtin.mWords));
+            }
+        }
     }
 
     private static Entry parseBuiltin(String line) {
@@ -98,10 +113,17 @@ public class DictData {
             if (parts.length < 5 || parts[0].isEmpty()) {
                 continue;
             }
-            map.put(parts[0].charAt(0),
-                    new Entry(parts[0], parts[1], parts[2], parts[3], parts[4], Collections.emptyList()));
+            char ch = parts[0].charAt(0);
+            String pinyin = parts[1].replace('ɡ', 'g');
+            String def = parts[4].replace('～', ch);
+            map.put(ch, new Entry(parts[0], pinyin, parts[2], parts[3], def, Collections.emptyList()));
         }
         return map;
+    }
+
+    /** 预加载字典：放到后台线程调用，避免首次查字义时卡顿 */
+    public void warmUp() {
+        ensure();
     }
 
     /** 是否已导入完整字典包 */
