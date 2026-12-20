@@ -2,9 +2,20 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.2 正式版，2026-12-20）
+## 当前状态（v1.3 正式版，2026-12-20）
 
-`bash tools/check.sh` 全绿（10 套 / 2525 条断言，失败 0）。v1.1 已装真机验证（HONOR 300 Pro / Android 17）；v1.2 改动见下方「v1.2 变更」。
+`bash tools/check.sh` 全绿（10 套 / 2525 条断言，失败 0）。v1.2 已装真机验证（HONOR 300 Pro / Android 17）；v1.3 改动见下方「v1.3 变更」。
+
+### v1.3 变更（2026-12-20）
+
+- **大文件导入 OOM 修复**：186MB MOBI 导入时进程被 `OutOfMemoryError` 顶穿崩溃
+  - `ShelfActivity`：不再 `ByteArrayOutputStream` 整本读进内存 → 流式 `copyToTemp()` 拷到 cache 目录临时文件，`parseFile()` 按 `file.length()` 一次分配后读盘；正文改用 `BookService.saveBookText()` 流式写盘，不再 `getBytes(UTF_8)` 复制一份
+  - `MobiParser`：`readText()` 去掉 `ByteArrayOutputStream` 翻倍扩容，改为单次 `new byte[total]` 按段 `arraycopy`；`readAll(File)` 按 `file.length()` 单次分配读盘
+  - `BookService.saveBookText()`：`Files.newBufferedWriter` 按 UTF-8 流式写，返回路径
+  - `AndroidManifest.xml`：`<application android:largeHeap="true">`，堆上限 384m → 512m
+  - `runImport()` 增加 `catch (OutOfMemoryError)` 兜底：导入超限时提示「文件太大，手机内存不够，没能导入」而不是整个进程崩掉
+  - 实测（JVM 384m 堆）：186MB 高梁红了解析峰值 359MB → 184MB；真机 186MB / 175MB MOBI 均导入成功，无新崩溃
+- 版本：`versionCode 4` / `versionName 1.3`
 
 ### v1.2 变更（2026-12-20）
 
@@ -59,11 +70,11 @@
 
 ```bash
 bash tools/build-apk.sh      # 调试包
-bash tools/build-release.sh  # 正式签名包（v1.2）
+bash tools/build-release.sh  # 正式签名包（v1.3）
 ```
 
 调试包产物：`app/build/outputs/apk/debug/app-debug.apk`（约 89 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
-正式包产物：`build/dudu-reader-release.apk`（约 41 MB，`versionCode 3` / `versionName 1.2`；只含 arm64-v8a，release 走 R8）。
+正式包产物：`build/dudu-reader-release.apk`（约 41 MB，`versionCode 4` / `versionName 1.3`；只含 arm64-v8a，release 走 R8）。
 正式签名：`D:/workbuddy/dudu-release/dudu-release.jks`（RSA 4096，有效期 30 年，不入库），
 密码在仓库根 `keystore.properties`（已被 `.gitignore` 忽略）；`dudu-lineage.bin` 记录「调试签名 → 发布签名」轮换，
 Android 13+ 用发布签名、Android 7~12 沿用调试签名，所以已装的调试版可直接覆盖升级（保留数据）。
