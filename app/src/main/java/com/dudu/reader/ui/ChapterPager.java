@@ -1,6 +1,8 @@
 package com.dudu.reader.ui;
 
 import android.content.res.ColorStateList;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,7 +19,9 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.dudu.reader.R;
 import com.dudu.reader.data.Theme;
 import com.dudu.reader.service.Chapter;
+import com.dudu.reader.service.ChapterFilter;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -26,7 +30,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 分页目录对话框：每页列出固定数量的章节，可翻页、按章号直达。
+ * 分页目录对话框：每页列出固定数量的章节，可按标题 / 章号检索，可翻页、按章号直达。
  *
  * @author AI-Generated
  */
@@ -48,6 +52,7 @@ public class ChapterPager {
     private final Host mHost;
     private final int mCurrentIndex;
     private final Map<Integer, Integer> mTitleNumbers = new HashMap<>();
+    private final List<Integer> mFiltered = new ArrayList<>();
     private AlertDialog mDialog;
     private TextView mPageInfo;
     private Button mPrevBtn;
@@ -55,6 +60,8 @@ public class ChapterPager {
     private Button mJumpBtn;
     private RecyclerView mList;
     private EditText mJumpInput;
+    private EditText mSearchInput;
+    private TextView mSearchClear;
     private ChapterAdapter mAdapter;
     private int mPage;
 
@@ -71,6 +78,7 @@ public class ChapterPager {
                 mTitleNumbers.putIfAbsent(Integer.parseInt(matcher.group(1)), i);
             }
         }
+        resetFilter();
     }
 
     /** 弹出分页目录 */
@@ -82,6 +90,8 @@ public class ChapterPager {
         mList = root.findViewById(R.id.chapterList);
         mJumpInput = root.findViewById(R.id.jumpInput);
         mJumpBtn = root.findViewById(R.id.jumpBtn);
+        mSearchInput = root.findViewById(R.id.searchInput);
+        mSearchClear = root.findViewById(R.id.searchClear);
         mList.setLayoutManager(new LinearLayoutManager(mActivity));
         mList.setHasFixedSize(true);
         mAdapter = new ChapterAdapter();
@@ -89,6 +99,21 @@ public class ChapterPager {
         mPrevBtn.setOnClickListener(v -> turnPage(-1));
         mNextBtn.setOnClickListener(v -> turnPage(1));
         mJumpBtn.setOnClickListener(v -> jumpToInput());
+        mSearchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                applyFilter(s == null ? "" : s.toString());
+            }
+        });
+        mSearchClear.setOnClickListener(v -> mSearchInput.setText(""));
         mDialog = new AlertDialog.Builder(mActivity)
                 .setTitle("目录 · 共 " + mChapters.size() + " 章")
                 .setView(root)
@@ -107,6 +132,10 @@ public class ChapterPager {
         mJumpInput.setTextColor(palette.mFg);
         mJumpInput.setHintTextColor(palette.mSub);
         mJumpInput.setBackgroundTintList(ColorStateList.valueOf(palette.mRuby));
+        mSearchInput.setTextColor(palette.mFg);
+        mSearchInput.setHintTextColor(palette.mSub);
+        mSearchInput.setBackgroundTintList(ColorStateList.valueOf(palette.mRuby));
+        mSearchClear.setTextColor(palette.mRuby);
         View divider = root.findViewById(R.id.dividerLine);
         if (divider != null) {
             divider.setBackgroundColor(palette.mBorder);
@@ -126,23 +155,46 @@ public class ChapterPager {
         refreshPage();
     }
 
+    /** 清空关键词，恢复全部章节 */
+    private void resetFilter() {
+        mFiltered.clear();
+        for (int i = 0; i < mChapters.size(); i++) {
+            mFiltered.add(i);
+        }
+    }
+
+    /** 按关键词过滤章节，回到第一页并刷新列表 */
+    private void applyFilter(String keyword) {
+        mFiltered.clear();
+        mFiltered.addAll(ChapterFilter.filter(mChapters, keyword));
+        mPage = 0;
+        refreshPage();
+    }
+
     /** 按当前页码重填列表、页码信息与翻页按钮状态 */
     private void refreshPage() {
-        int total = mChapters.size();
-        int pageCount = (total + PAGE_SIZE - 1) / PAGE_SIZE;
+        int total = mFiltered.size();
+        int pageCount = Math.max(1, (total + PAGE_SIZE - 1) / PAGE_SIZE);
         mPage = Math.min(Math.max(0, mPage), pageCount - 1);
         int from = mPage * PAGE_SIZE;
         int to = Math.min(total, from + PAGE_SIZE);
         mAdapter.setRange(from, to);
-        mPageInfo.setText(String.format(Locale.ROOT, "%d/%d 页 · %d–%d",
-                mPage + 1, pageCount, from + 1, to));
+        String info = String.format(Locale.ROOT, "%d/%d 页 · %d–%d",
+                mPage + 1, pageCount, total == 0 ? 0 : from + 1, to);
+        if (total != mChapters.size()) {
+            info = info + " · 找到 " + total + " 章";
+        }
+        mPageInfo.setText(info);
         mPrevBtn.setEnabled(mPage > 0);
         mNextBtn.setEnabled(mPage < pageCount - 1);
         styleButtons();
         // 当前章在本页内就把它顶到列表最上面，否则翻到的页从第一行看起
-        int target = mCurrentIndex - from;
-        if (target < 0 || target >= to - from) {
-            target = 0;
+        int target = 0;
+        for (int i = from; i < to; i++) {
+            if (mFiltered.get(i) == mCurrentIndex) {
+                target = i - from;
+                break;
+            }
         }
         final int scrollPos = target;
         mList.post(() -> {
@@ -209,7 +261,7 @@ public class ChapterPager {
 
         @Override
         public void onBindViewHolder(@NonNull VH holder, int position) {
-            int index = mFrom + position;
+            int index = mFiltered.get(mFrom + position);
             holder.mTitle.setText((index == mCurrentIndex ? "▸ " : "")
                     + mChapters.get(index).mTitle);
             Theme.Palette palette = mActivity.palette();

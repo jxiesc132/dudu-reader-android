@@ -6,6 +6,37 @@
     android:paddingTop="6dp"
     android:paddingBottom="6dp">
 
+    <!-- 检索条：按标题文字或章号过滤章节 -->
+    <LinearLayout
+        android:orientation="horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingLeft="20dp"
+        android:paddingRight="12dp"
+        android:gravity="center_vertical">
+
+        <EditText
+            android:id="@+id/searchInput"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:hint="检索章节标题或章号"
+            android:inputType="text"
+            android:singleLine="true"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/searchClear"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="10dp"
+            android:paddingRight="4dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:text="清空"
+            android:textSize="13sp" />
+    </LinearLayout>
+
     <!-- 翻页条：上一页 / 页码信息 / 下一页 -->
     <LinearLayout
         android:orientation="horizontal"

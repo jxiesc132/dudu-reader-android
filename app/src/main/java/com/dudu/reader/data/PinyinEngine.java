@@ -51,7 +51,7 @@ public class PinyinEngine {
         mData = data;
     }
 
-    private static boolean isCjk(char ch) {
+    public static boolean isCjk(char ch) {
         return (ch >= 0x3400 && ch <= 0x4DBF) || (ch >= 0x4E00 && ch <= 0x9FFF)
                 || (ch >= 0xF900 && ch <= 0xFAFF);
     }

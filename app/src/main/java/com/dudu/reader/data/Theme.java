@@ -50,6 +50,10 @@ public final class Theme {
     public static final String[] PAGE_ANIMS = {"slide", "curl", "none"};
     public static final String[] PAGE_ANIM_NAMES = {"平推", "翻卷", "无动画"};
 
+    /** 翻页方式三档：点击+滑动 / 仅滑动 / 仅点击 */
+    public static final String[] TURN_MODES = {"tap", "swipe", "taponly"};
+    public static final String[] TURN_MODE_NAMES = {"点击+滑动", "仅滑动", "仅点击"};
+
     /** 行距档位 */
     public static final float[] LINE_HEIGHTS = {1.6f, 1.8f, 2.0f, 2.2f, 2.4f};
 

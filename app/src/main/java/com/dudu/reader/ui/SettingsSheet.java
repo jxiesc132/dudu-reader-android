@@ -81,6 +81,8 @@ public class SettingsSheet {
     private TextView mAnimTitle;
     private TextView mPyTitle;
     private TextView mThemeTitle;
+    private TextView mTurnTitle;
+    private TextView mGestureHint;
     private TextView mHint;
     private View mDivider1;
     private View mDivider2;
@@ -91,6 +93,8 @@ public class SettingsSheet {
     private LinearLayout mPyRow;
     private LinearLayout mThemeRow;
     private LinearLayout mFontPresetRow;
+    private LinearLayout mTurnRow;
+    private LinearLayout mGestureRow;
     private Theme.Palette mPalette;
     private final Handler mStepHandler = new Handler(Looper.getMainLooper());
     private Runnable mStepRepeat;
@@ -176,6 +180,8 @@ public class SettingsSheet {
         refreshStepButtons();
 
         buildAnimRow();
+        buildTurnRow();
+        buildGestureRow();
         buildPyRow();
         buildThemeRow();
     }
@@ -196,6 +202,10 @@ public class SettingsSheet {
         mLinePlus = root.findViewById(R.id.linePlus);
         mAnimTitle = root.findViewById(R.id.animTitle);
         mAnimRow = root.findViewById(R.id.animRow);
+        mTurnTitle = root.findViewById(R.id.turnTitle);
+        mTurnRow = root.findViewById(R.id.turnRow);
+        mGestureRow = root.findViewById(R.id.gestureRow);
+        mGestureHint = root.findViewById(R.id.gestureHint);
         mPyTitle = root.findViewById(R.id.pyTitle);
         mPyRow = root.findViewById(R.id.pyRow);
         mThemeTitle = root.findViewById(R.id.themeTitle);
@@ -444,6 +454,75 @@ public class SettingsSheet {
         }
     }
 
+    /** 翻页方式三档：点击+滑动 / 仅滑动 / 仅点击 */
+    private void buildTurnRow() {
+        mTurnRow.removeAllViews();
+        String current = PageFlip.normalizeTurnMode(mSettings.getTurnMode());
+        for (int i = 0; i < Theme.TURN_MODES.length; i++) {
+            String key = Theme.TURN_MODES[i];
+            TextView chip = addChip(mTurnRow, v -> {
+                mSettings.setTurnMode(key);
+                refresh();
+            });
+            chip.setText(Theme.TURN_MODE_NAMES[i]);
+            styleChip(chip, key.equals(current));
+        }
+        mTurnTitle.setTextColor(mPalette.mSub);
+    }
+
+    /** 手势开关：滑动方向 / 点字不翻页 / 注音自动记生字本 */
+    private void buildGestureRow() {
+        mGestureRow.removeAllViews();
+        boolean isSwipeTurn = PageFlip.isSwipeTurn(mSettings.getTurnMode());
+        LinearLayout row = addGestureRow();
+        TextView reverse = addChip(row, v -> {
+            mSettings.setSwipeReverse(!mSettings.isSwipeReverse());
+            refresh();
+        });
+        reverse.setText(mSettings.isSwipeReverse() ? "滑动：左→右下一页" : "滑动：右→左下一页");
+        styleChip(reverse, mSettings.isSwipeReverse());
+        reverse.setAlpha(isSwipeTurn ? 1f : 0.45f);
+
+        row = addGestureRow();
+        TextView precise = addChip(row, v -> {
+            mSettings.setPrecise(!mSettings.isPrecise());
+            refresh();
+        });
+        precise.setText(mSettings.isPrecise() ? "点字不翻页：开" : "点字不翻页：关");
+        styleChip(precise, mSettings.isPrecise());
+
+        TextView autoVocab = addChip(row, v -> {
+            mSettings.setAutoVocab(!mSettings.isAutoVocab());
+            refresh();
+        });
+        autoVocab.setText(mSettings.isAutoVocab() ? "注音记生字本：开" : "注音记生字本：关");
+        styleChip(autoVocab, mSettings.isAutoVocab());
+
+        String mode = PageFlip.normalizeTurnMode(mSettings.getTurnMode());
+        String hint;
+        if ("swipe".equals(mode)) {
+            hint = "仅滑动：点左右两侧不翻页，点中间仍可呼出顶栏与设置。";
+        } else if ("taponly".equals(mode)) {
+            hint = "仅点击：左右滑动不翻页，点左 1/3 前翻、右 1/3 后翻。";
+        } else {
+            hint = "点击+滑动：点左右两侧与左右滑动都能翻页。";
+        }
+        hint = hint + (mSettings.isSwipeReverse()
+                ? " 方向：左→右下一页、右→左上一页。" : " 方向：右→左下一页、左→右上一页。");
+        mGestureHint.setText(hint);
+        mGestureHint.setTextColor(mPalette.mSub);
+    }
+
+    /** 手势区新建一行横向 chip 容器 */
+    private LinearLayout addGestureRow() {
+        LinearLayout row = new LinearLayout(mActivity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        mGestureRow.addView(row);
+        return row;
+    }
+
     private void buildPyRow() {
         mPyRow.removeAllViews();
         for (int i = 0; i < Theme.PY_LEVELS.length; i++) {
@@ -530,6 +609,8 @@ public class SettingsSheet {
         mFontValue.setTextColor(mPalette.mSub);
         mLineValue.setTextColor(mPalette.mSub);
         mAnimTitle.setTextColor(mPalette.mSub);
+        mTurnTitle.setTextColor(mPalette.mSub);
+        mGestureHint.setTextColor(mPalette.mSub);
         mPyTitle.setTextColor(mPalette.mSub);
         mThemeTitle.setTextColor(mPalette.mSub);
         mHint.setTextColor(mPalette.mSub);

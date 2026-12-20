@@ -165,6 +165,37 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp" />
 
+        <!-- 翻页方式：点击+滑动 / 仅滑动 / 仅点击 -->
+        <TextView
+            android:id="@+id/turnTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="翻页方式"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:id="@+id/turnRow"
+            android:orientation="horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp" />
+
+        <!-- 手势开关：滑动方向 / 点字不翻页 / 注音记生字本 -->
+        <LinearLayout
+            android:id="@+id/gestureRow"
+            android:orientation="vertical"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp" />
+
+        <TextView
+            android:id="@+id/gestureHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textSize="12sp" />
+
         <View
             android:id="@+id/divider2"
             android:layout_width="match_parent"
@@ -219,7 +250,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="点屏幕中部呼出顶栏（章节可点开目录）；再点中部打开设置；右侧后翻、左侧前翻，左右滑动也能翻页；长按正文单字可改读音。"
+            android:text="点屏幕中部呼出顶栏（章节可点开目录）；再点中部打开设置；翻页方式与滑动方向见上方；长按正文单字可改读音。"
             android:textSize="12sp" />
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

@@ -164,7 +164,7 @@ public class ShelfActivity extends AppCompatActivity {
 
     /** 关于页：版本号与第三方组件 */
     private void showAboutDialog() {
-        String version = "1.4";
+        String version = "1.5";
         try {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
             version = info.versionName;

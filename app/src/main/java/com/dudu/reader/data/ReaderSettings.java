@@ -4,7 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * 阅读设置：字号、注音档、段首缩进、同字一页只注一次、行距、主题、翻页动画、字体。
+ * 阅读设置：字号、注音档、段首缩进、同字一页只注一次、行距、主题、翻页动画、字体、
+ * 翻页方式、滑动方向、点字不翻页、注音自动记生字本。
  * 存 SharedPreferences，跨会话保留。
  *
  * 主题配色：预设走 themeKey；用户自己调过前景色 / 背景色后，customFg / customBg 生效，
@@ -29,6 +30,10 @@ public class ReaderSettings {
     private static final String KEY_FULLSCREEN = "fullscreen";
     private static final String KEY_TOP_BAR_AUTO_HIDE = "topBarAutoHide";
     private static final String KEY_BOTTOM_STATUS = "bottomStatus";
+    private static final String KEY_TURN_MODE = "turnMode";
+    private static final String KEY_SWIPE_REVERSE = "swipeReverse";
+    private static final String KEY_PRECISE = "precise";
+    private static final String KEY_AUTO_VOCAB = "autoVocab";
     private static final int DEFAULT_FONT_SIZE = 40;
     private static final int DEFAULT_PY_LEVEL = 3;
     private static final float DEFAULT_LINE_HEIGHT = 2.0f;
@@ -49,6 +54,10 @@ public class ReaderSettings {
     private boolean mIsFullscreenOn = true;
     private boolean mIsTopBarAutoHide = true;
     private boolean mIsBottomStatusOn = true;
+    private String mTurnMode = "tap";
+    private boolean mIsSwipeReverse = false;
+    private boolean mIsPrecise = false;
+    private boolean mIsAutoVocab = true;
 
     public ReaderSettings(Context context) {
         mPrefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -70,6 +79,10 @@ public class ReaderSettings {
         mIsFullscreenOn = mPrefs.getBoolean(KEY_FULLSCREEN, true);
         mIsTopBarAutoHide = mPrefs.getBoolean(KEY_TOP_BAR_AUTO_HIDE, true);
         mIsBottomStatusOn = mPrefs.getBoolean(KEY_BOTTOM_STATUS, true);
+        mTurnMode = mPrefs.getString(KEY_TURN_MODE, "tap");
+        mIsSwipeReverse = mPrefs.getBoolean(KEY_SWIPE_REVERSE, false);
+        mIsPrecise = mPrefs.getBoolean(KEY_PRECISE, false);
+        mIsAutoVocab = mPrefs.getBoolean(KEY_AUTO_VOCAB, true);
     }
 
     public int getFontSize() {
@@ -216,6 +229,46 @@ public class ReaderSettings {
         mCustomBg = NO_COLOR;
         mCustomFg = NO_COLOR;
         mPrefs.edit().remove(KEY_CUSTOM_BG).remove(KEY_CUSTOM_FG).apply();
+    }
+
+    /** 翻页方式：tap 点击+滑动 / swipe 仅滑动 / taponly 仅点击 */
+    public String getTurnMode() {
+        return mTurnMode;
+    }
+
+    public void setTurnMode(String turnMode) {
+        mTurnMode = turnMode == null ? "tap" : turnMode;
+        mPrefs.edit().putString(KEY_TURN_MODE, mTurnMode).apply();
+    }
+
+    /** 滑动方向是否反向：默认右→左下一页，反向则左→右下一页 */
+    public boolean isSwipeReverse() {
+        return mIsSwipeReverse;
+    }
+
+    public void setSwipeReverse(boolean isSwipeReverse) {
+        mIsSwipeReverse = isSwipeReverse;
+        mPrefs.edit().putBoolean(KEY_SWIPE_REVERSE, isSwipeReverse).apply();
+    }
+
+    /** 点字不翻页（选字模式）：点正文单字弹注音菜单，不翻页 */
+    public boolean isPrecise() {
+        return mIsPrecise;
+    }
+
+    public void setPrecise(boolean isPrecise) {
+        mIsPrecise = isPrecise;
+        mPrefs.edit().putBoolean(KEY_PRECISE, isPrecise).apply();
+    }
+
+    /** 注音时是否自动记入生字本 */
+    public boolean isAutoVocab() {
+        return mIsAutoVocab;
+    }
+
+    public void setAutoVocab(boolean isAutoVocab) {
+        mIsAutoVocab = isAutoVocab;
+        mPrefs.edit().putBoolean(KEY_AUTO_VOCAB, isAutoVocab).apply();
     }
 
     /**

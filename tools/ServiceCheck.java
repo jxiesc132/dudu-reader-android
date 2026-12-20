@@ -180,6 +180,21 @@ public class ServiceCheck {
                 + "第3章 雨落\n第三章的正文内容。\n";
         List<Chapter> chapters = TextParser.parse(book);
         ok("识别 3 章 + 序言", chapters.size() == 4, String.valueOf(chapters.size()));
+        ok("目录检索：空关键词返回全部", ChapterFilter.filter(chapters, "").size() == 4);
+        ok("目录检索：按标题文字命中",
+                ChapterFilter.filter(chapters, "云涌").size() == 1
+                        && ChapterFilter.filter(chapters, "云涌").get(0) == 2);
+        ok("目录检索：标题命中优先于序号",
+                ChapterFilter.filter(chapters, "2").size() == 1
+                        && ChapterFilter.filter(chapters, "2").get(0) == 2);
+        ok("目录检索：标题不命中时按序号命中",
+                ChapterFilter.filter(chapters, "4").size() == 1
+                        && ChapterFilter.filter(chapters, "4").get(0) == 3);
+        ok("目录检索：两位序号命中",
+                ChapterFilter.filter(chapters, "04").size() == 1
+                        && ChapterFilter.filter(chapters, "04").get(0) == 3);
+        ok("目录检索：无命中返回空", ChapterFilter.filter(chapters, "不存在的标题").isEmpty());
+        ok("目录检索：忽略首尾空格", ChapterFilter.filter(chapters, "  云涌 ").size() == 1);
         ok("章节名正确", chapters.get(1).mTitle.contains("风起")
                 && chapters.get(2).mTitle.contains("云涌")
                 && chapters.get(3).mTitle.contains("雨落"));

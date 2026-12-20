@@ -673,17 +673,18 @@ public class ReaderActivity extends AppCompatActivity {
                 if (e1 == null || e2 == null || mIsTurning) {
                     return false;
                 }
+                if (!PageFlip.isSwipeTurn(mSettings.getTurnMode())) {
+                    return false;
+                }
                 float dx = e2.getX() - e1.getX();
                 float minPx = SWIPE_MIN_DP * getResources().getDisplayMetrics().density;
                 if (Math.abs(dx) < minPx || Math.abs(dx) < Math.abs(vy)) {
                     return false;
                 }
-                // 右→左下一页，左→右上一页
-                if (dx < 0) {
-                    turnPage(PageFlip.DIR_NEXT);
-                } else {
-                    turnPage(PageFlip.DIR_PREV);
-                }
+                // 滑动方向由设置决定：默认右→左下一页、左→右上一页
+                boolean isReverse = mSettings.isSwipeReverse();
+                String dir = PageFlip.swipeDir(dx, isReverse);
+                turnPage(dir, PageFlip.visualDir(dir, isReverse));
                 return true;
             }
 
@@ -705,6 +706,17 @@ public class ReaderActivity extends AppCompatActivity {
                 if (mIsTurning || mDragBegun) {
                     // 拖动起手阈值（4dp）小于系统 touch slop，手滑一下会同时命中点按，必须挡掉
                     return true;
+                }
+                if (mSettings.isPrecise()) {
+                    // 点字不翻页：点到正文单元格就拦下，汉字弹单字菜单，标点等非汉字不动作
+                    int pos = mContentView.hitTestCell(e.getX(), e.getY());
+                    if (pos >= 0) {
+                        if (pos < mChapterText.length()
+                                && PinyinEngine.isCjk(mChapterText.charAt(pos))) {
+                            showCharMenu(pos);
+                        }
+                        return true;
+                    }
                 }
                 onScreenTap(e.getX());
                 return true;
@@ -765,6 +777,9 @@ public class ReaderActivity extends AppCompatActivity {
     }
 
     private void tryBeginDrag(float x, float y, float density) {
+        if (!PageFlip.isSwipeTurn(mSettings.getTurnMode())) {
+            return;
+        }
         float dx = x - mDownX;
         float dy = y - mDownY;
         // 起手阈值取「小程序 4dp」与「系统 touch slop」里更大的那个：
@@ -774,7 +789,8 @@ public class ReaderActivity extends AppCompatActivity {
         if (Math.abs(dx) < threshold || Math.abs(dx) <= Math.abs(dy)) {
             return;
         }
-        String dir = dx < 0 ? PageFlip.DIR_NEXT : PageFlip.DIR_PREV;
+        boolean isReverse = mSettings.isSwipeReverse();
+        String dir = PageFlip.swipeDir(dx, isReverse);
         String anim = PageFlip.effectiveAnim(mSettings.getPageAnim(), mSettings.getFontSize());
         if (PageFlip.ANIM_NONE.equals(anim)) {
             return;
@@ -798,12 +814,13 @@ public class ReaderActivity extends AppCompatActivity {
         if (width <= 0 || height <= 0) {
             return;
         }
-        if (!mContentView.beginTurn(linesOfChapterPage(targetChapter, target), dir, anim)) {
+        String visual = PageFlip.visualDir(dir, isReverse);
+        if (!mContentView.beginTurn(linesOfChapterPage(targetChapter, target), visual, anim)) {
             return;
         }
         stopSpeakIfNeeded();
         mIsTurning = true;
-        mDragDir = dir;
+        mDragDir = visual;
         mTurnTargetChapter = targetChapter;
         mTurnTargetPage = target;
         mDragBegun = true;
@@ -854,14 +871,18 @@ public class ReaderActivity extends AppCompatActivity {
     /**
      * 点屏幕：按窗口宽三等分。
      * 左 1/3 上一页、右 1/3 下一页、中间 1/3 呼出顶栏（顶栏已显示或关闭自动隐藏时直接打开设置）。
+     * 翻页方式为「仅滑动」时点左右两侧不翻页。
      */
     private void onScreenTap(float x) {
         float w = mContentView.getWidth();
         if (w <= 0f) {
             return;
         }
-        if (x >= w / 3f && x <= w * 2f / 3f) {
+        if (PageFlip.isCenterZone(x, w)) {
             onCenterTap();
+            return;
+        }
+        if (!PageFlip.isTapTurn(mSettings.getTurnMode())) {
             return;
         }
         if (mIsTopBarShown && mSettings.isTopBarAutoHide()) {
@@ -869,11 +890,7 @@ public class ReaderActivity extends AppCompatActivity {
             hideTopBar();
             return;
         }
-        if (x < w / 3f) {
-            turnPage(PageFlip.DIR_PREV);
-        } else {
-            turnPage(PageFlip.DIR_NEXT);
-        }
+        turnPage(PageFlip.tapDir(x, w));
     }
 
     /** 点中部：自动隐藏模式下先呼出顶栏，顶栏已显示再点就打开设置；固定顶栏模式直接开设置 */
@@ -1255,6 +1272,11 @@ public class ReaderActivity extends AppCompatActivity {
      * 动画档位由设置决定：slide 平推 / curl 翻卷；超大字号自动降级为无动画。
      */
     private void turnPage(String dir) {
+        turnPage(dir, dir);
+    }
+
+    /** 翻一页：dir 决定翻到哪一页，visualDir 决定纸页往哪边动 */
+    private void turnPage(String dir, String visualDir) {
         if (mIsTurning || mPages.isEmpty()) {
             return;
         }
@@ -1268,7 +1290,7 @@ public class ReaderActivity extends AppCompatActivity {
                 render();
                 return;
             }
-            startTurnAnim(dir, mChapterIndex, targetPage, anim);
+            startTurnAnim(visualDir, mChapterIndex, targetPage, anim);
             return;
         }
         int targetChapter = isNext ? mChapterIndex + 1 : mChapterIndex - 1;
@@ -1302,7 +1324,7 @@ public class ReaderActivity extends AppCompatActivity {
         mTurnFromChapter = mChapterIndex;
         mTurnAt = tTurn;
         mTurnLayoutMs = layoutMs;
-        startTurnAnim(dir, targetChapter, isNext ? 0 : pages.size() - 1, anim);
+        startTurnAnim(visualDir, targetChapter, isNext ? 0 : pages.size() - 1, anim);
     }
 
     /** 打一条跨章翻页耗时：layout 排目标章、preview 渲目标页位图、land 动画结束落页、total 起手到落页 */
@@ -1499,6 +1521,15 @@ public class ReaderActivity extends AppCompatActivity {
     private void applyManualPinyin(int charOffset, String pinyin) {
         mBookService.setManualPinyin(mBook.mId, mChapterIndex, charOffset, pinyin);
         repaginate(currentCharOffset());
+        if (mSettings.isAutoVocab() && pinyin != null && !PinyinEngine.Options.MANUAL_OFF.equals(pinyin)
+                && charOffset >= 0 && charOffset < mChapterText.length()) {
+            char ch = mChapterText.charAt(charOffset);
+            if (PinyinEngine.isCjk(ch)) {
+                boolean isNew = mVocab.add(ch, pinyin, mBook.mTitle);
+                Toast.makeText(this, isNew ? "已记入生字本：" + ch : "生字本里已有：" + ch,
+                        Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     /** 把字收进生字本，拼音取当前渲染用的读音 */

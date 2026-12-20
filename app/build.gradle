@@ -10,8 +10,8 @@ android {
         applicationId "com.dudu.reader"
         minSdk 24          // Android 7.0 起，覆盖绝大多数在用机型
         targetSdk 34
-        versionCode 5
-        versionName "1.4"
+        versionCode 6
+        versionName "1.5"
         // 朗读引擎只保留 arm64-v8a：ZipVoice 需 3GB 以上内存，32 位机型必然跑不动；
         // x86_64 仅模拟器用得上，留在包里白白多出 40MB，v1.2 起去掉
         ndk {

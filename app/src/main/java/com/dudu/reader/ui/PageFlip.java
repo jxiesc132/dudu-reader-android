@@ -181,4 +181,50 @@ public final class PageFlip {
         }
         return want;
     }
+
+    /** 归一化翻页方式：tap 点击+滑动 / swipe 仅滑动 / taponly 仅点击，未知值回落 tap */
+    public static String normalizeTurnMode(String mode) {
+        if ("swipe".equals(mode) || "taponly".equals(mode)) {
+            return mode;
+        }
+        return "tap";
+    }
+
+    /** 当前翻页方式下点屏幕左右两侧是否翻页（仅滑动档不翻） */
+    public static boolean isTapTurn(String mode) {
+        return !"swipe".equals(normalizeTurnMode(mode));
+    }
+
+    /** 当前翻页方式下左右滑动是否翻页（仅点击档不翻） */
+    public static boolean isSwipeTurn(String mode) {
+        return !"taponly".equals(normalizeTurnMode(mode));
+    }
+
+    /** 屏幕横向三等分：x 在中间 1/3 返回 true（呼出顶栏 / 设置，不翻页） */
+    public static boolean isCenterZone(float x, float width) {
+        if (width <= 0f) {
+            return true;
+        }
+        return x >= width / 3f && x <= width * 2f / 3f;
+    }
+
+    /** 点屏幕左 1/3 上一页、右 1/3 下一页 */
+    public static String tapDir(float x, float width) {
+        return x < width / 3f ? DIR_PREV : DIR_NEXT;
+    }
+
+    /** 滑动方向：默认右→左下一页、左→右上一页；isReverse 时整体反转 */
+    public static String swipeDir(float dx, boolean isReverse) {
+        boolean isForward = dx < 0f;
+        boolean isNext = isReverse ? !isForward : isForward;
+        return isNext ? DIR_NEXT : DIR_PREV;
+    }
+
+    /** 滑动反向时的动画方向：手指往哪边划，纸页就往哪边走 */
+    public static String visualDir(String dir, boolean isReverse) {
+        if (!isReverse) {
+            return dir;
+        }
+        return DIR_NEXT.equals(dir) ? DIR_PREV : DIR_NEXT;
+    }
 }

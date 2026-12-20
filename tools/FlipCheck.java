@@ -96,11 +96,49 @@ public class FlipCheck {
             }
             check(fn + " " + dir + " " + a + "|" + b + "|" + c, actual, want);
         }
+        checkTurnMode();
         System.out.println("===== 翻页几何 通过 " + sPass + " / 失败 " + sFail + " =====");
         if (sFail > 0) {
             System.out.println("首个差异：" + sFirstError);
             System.exit(1);
         }
+    }
+
+    /** 翻页方式与滑动方向：tap / swipe / taponly 归一化、点滑开关、三区判定、滑动方向反转 */
+    private static void checkTurnMode() {
+        check("normalizeTurnMode tap", PageFlip.normalizeTurnMode("tap").equals("tap") ? 1f : 0f, 1f);
+        check("normalizeTurnMode swipe", PageFlip.normalizeTurnMode("swipe").equals("swipe") ? 1f : 0f, 1f);
+        check("normalizeTurnMode taponly",
+                PageFlip.normalizeTurnMode("taponly").equals("taponly") ? 1f : 0f, 1f);
+        check("normalizeTurnMode 未知值回落 tap",
+                PageFlip.normalizeTurnMode("scroll").equals("tap") ? 1f : 0f, 1f);
+        check("normalizeTurnMode null 回落 tap",
+                PageFlip.normalizeTurnMode(null).equals("tap") ? 1f : 0f, 1f);
+        check("isTapTurn tap", PageFlip.isTapTurn("tap") ? 1f : 0f, 1f);
+        check("isTapTurn swipe 不翻", PageFlip.isTapTurn("swipe") ? 1f : 0f, 0f);
+        check("isTapTurn taponly 翻", PageFlip.isTapTurn("taponly") ? 1f : 0f, 1f);
+        check("isSwipeTurn tap", PageFlip.isSwipeTurn("tap") ? 1f : 0f, 1f);
+        check("isSwipeTurn swipe", PageFlip.isSwipeTurn("swipe") ? 1f : 0f, 1f);
+        check("isSwipeTurn taponly 不翻", PageFlip.isSwipeTurn("taponly") ? 1f : 0f, 0f);
+        check("isCenterZone 左", PageFlip.isCenterZone(50f, 300f) ? 1f : 0f, 0f);
+        check("isCenterZone 左边界算中部", PageFlip.isCenterZone(100f, 300f) ? 1f : 0f, 1f);
+        check("isCenterZone 中", PageFlip.isCenterZone(150f, 300f) ? 1f : 0f, 1f);
+        check("isCenterZone 右", PageFlip.isCenterZone(250f, 300f) ? 1f : 0f, 0f);
+        check("isCenterZone 宽为 0", PageFlip.isCenterZone(10f, 0f) ? 1f : 0f, 1f);
+        check("tapDir 左", PageFlip.tapDir(50f, 300f).equals(PageFlip.DIR_PREV) ? 1f : 0f, 1f);
+        check("tapDir 右", PageFlip.tapDir(260f, 300f).equals(PageFlip.DIR_NEXT) ? 1f : 0f, 1f);
+        check("swipeDir 左滑下一页",
+                PageFlip.swipeDir(-80f, false).equals(PageFlip.DIR_NEXT) ? 1f : 0f, 1f);
+        check("swipeDir 右滑上一页",
+                PageFlip.swipeDir(80f, false).equals(PageFlip.DIR_PREV) ? 1f : 0f, 1f);
+        check("swipeDir 反向左滑上一页",
+                PageFlip.swipeDir(-80f, true).equals(PageFlip.DIR_PREV) ? 1f : 0f, 1f);
+        check("swipeDir 反向右滑下一页",
+                PageFlip.swipeDir(80f, true).equals(PageFlip.DIR_NEXT) ? 1f : 0f, 1f);
+        check("visualDir 正向不变",
+                PageFlip.visualDir(PageFlip.DIR_NEXT, false).equals(PageFlip.DIR_NEXT) ? 1f : 0f, 1f);
+        check("visualDir 反向翻转",
+                PageFlip.visualDir(PageFlip.DIR_NEXT, true).equals(PageFlip.DIR_PREV) ? 1f : 0f, 1f);
     }
 
     /** 小程序没有 fade 档以外的差异；安卓只有 slide / curl / none 三档，fade 归一到 slide */
