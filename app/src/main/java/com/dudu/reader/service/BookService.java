@@ -3,6 +3,7 @@ package com.dudu.reader.service;
 import com.dudu.reader.util.Json;
 
 import java.io.IOException;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -497,6 +498,20 @@ public class BookService {
             Files.createDirectories(filesDir());
             Path path = filesDir().resolve(bookId + ".txt");
             Files.write(path, bytes);
+            return path.toString();
+        } catch (IOException e) {
+            throw new IllegalStateException("正文写入失败", e);
+        }
+    }
+
+    /** 按 UTF-8 流式保存正文到 app 私有目录，返回路径 */
+    public String saveBookText(String bookId, String text) {
+        try {
+            Files.createDirectories(filesDir());
+            Path path = filesDir().resolve(bookId + ".txt");
+            try (Writer out = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
+                out.write(text);
+            }
             return path.toString();
         } catch (IOException e) {
             throw new IllegalStateException("正文写入失败", e);

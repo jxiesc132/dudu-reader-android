@@ -1,6 +1,5 @@
 package com.dudu.reader.service;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -24,7 +23,6 @@ public final class MobiParser {
     private static final long ENCODING_UTF8 = 65001L;
     private static final String PDB_TYPE_BOOK = "BOOK";
     private static final int TEXT_BLOCK_MAX = 256 * 1024 * 1024;
-    private static final int BUF_SIZE = 8192;
 
     private MobiParser() {
     }
@@ -162,11 +160,13 @@ public final class MobiParser {
         if (total == 0) {
             throw new IllegalStateException("MOBI 正文为空，文件可能已损坏");
         }
-        ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(total, Integer.MAX_VALUE));
+        byte[] out = new byte[(int) total];
+        int at = 0;
         for (byte[] piece : pieces) {
-            out.write(piece, 0, piece.length);
+            System.arraycopy(piece, 0, out, at, piece.length);
+            at += piece.length;
         }
-        return out.toByteArray();
+        return out;
     }
 
     private static Decompressor buildDecompressor(MobiPdb pdb, MobiHeader header, List<String> warnings) {
@@ -233,14 +233,22 @@ public final class MobiParser {
         if (size <= 0 || size > Integer.MAX_VALUE) {
             throw new IOException("文件大小异常：" + size);
         }
+        byte[] data = new byte[(int) size];
         try (InputStream in = new FileInputStream(file)) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream((int) size);
-            byte[] buf = new byte[BUF_SIZE];
-            int len;
-            while ((len = in.read(buf)) > 0) {
-                out.write(buf, 0, len);
+            int off = 0;
+            while (off < data.length) {
+                int len = in.read(data, off, data.length - off);
+                if (len < 0) {
+                    break;
+                }
+                off += len;
             }
-            return out.toByteArray();
+            if (off == data.length) {
+                return data;
+            }
+            byte[] shorter = new byte[off];
+            System.arraycopy(data, 0, shorter, 0, off);
+            return shorter;
         }
     }
 }

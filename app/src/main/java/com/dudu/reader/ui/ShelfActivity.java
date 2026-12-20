@@ -34,12 +34,11 @@ import com.dudu.reader.service.Chapter;
 import com.dudu.reader.service.ChapterBuilder;
 import com.dudu.reader.service.TextDecoder;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -52,6 +51,7 @@ import java.util.List;
 public class ShelfActivity extends AppCompatActivity {
 
     private static final String DEFAULT_BOOK_NAME = "未知书籍.txt";
+    private static final String MSG_OUT_OF_MEMORY = "文件太大，手机内存不够，没能导入";
     private static final int BUF_SIZE = 8192;
     /** 关于页里的第三方组件说明 */
     private static final String ABOUT_LICENSES = "第三方组件：\n"
@@ -219,14 +219,15 @@ public class ShelfActivity extends AppCompatActivity {
         new Thread(() -> runImport(uri), "shelf-import").start();
     }
 
-    /** 导入线程主体：读文件并解析，成功或失败都回主线程收尾 */
+    /** 导入线程主体：把所选文件拷到缓存目录再解析，成功或失败都回主线程收尾 */
     private void runImport(Uri uri) {
+        File temp = null;
         try {
             String name = getDisplayName(uri);
-            byte[] bytes = readAll(uri);
+            temp = copyToTemp(uri);
             String title = stripExtension(name);
-            Imported imported = parseBytes(name, bytes);
-            BookService.Book book = saveImported(name, title, bytes.length, imported);
+            Imported imported = parseFile(name, temp);
+            BookService.Book book = saveImported(name, title, temp.length(), imported);
             runOnUiThread(() -> onImported(book));
         } catch (IOException e) {
             String message = e.getMessage();
@@ -235,11 +236,18 @@ public class ShelfActivity extends AppCompatActivity {
             // 解析库抛出的各种运行时异常都兜住，否则线程静默退出、按钮一直停在「正在导入…」
             String message = e.getMessage();
             runOnUiThread(() -> onImportFailed(message));
+        } catch (OutOfMemoryError e) {
+            // 文件太大时解析会顶穿堆上限，兜住并提示，避免整个进程崩掉
+            runOnUiThread(() -> onImportFailed(MSG_OUT_OF_MEMORY));
+        } finally {
+            if (temp != null && !temp.delete()) {
+                temp.deleteOnExit();
+            }
         }
     }
 
     /** 查重、分配 id、写正文与书目，返回落库后的书 */
-    private BookService.Book saveImported(String name, String title, int size, Imported imported) {
+    private BookService.Book saveImported(String name, String title, long size, Imported imported) {
         synchronized (mBookLock) {
             BookService.Book dup = mBookService.findDuplicate(name, size);
             BookService.Book book = dup != null ? dup : new BookService.Book();
@@ -252,8 +260,7 @@ public class ShelfActivity extends AppCompatActivity {
             book.mFileSize = size;
             book.mTotalChars = imported.mText.length();
             book.mChapterCount = imported.mChapterList.size();
-            book.mTextPath = mBookService.saveBookFile(book.mId,
-                    imported.mText.getBytes(StandardCharsets.UTF_8));
+            book.mTextPath = mBookService.saveBookText(book.mId, imported.mText);
             if (dup != null) {
                 mBookService.updateBook(book.mId, book.toMap());
             } else {
@@ -300,32 +307,66 @@ public class ShelfActivity extends AppCompatActivity {
         }
     }
 
-    /** 按扩展名分派：EPUB / DOCX / MOBI 走 BookParser，其余按纯文本解码 */
-    private Imported parseBytes(String name, byte[] bytes) throws IOException {
-        if (BookParser.isZipBook(name) || BookParser.isMobiBook(name)) {
-            File temp = File.createTempFile("import_", ".bin", getCacheDir());
-            try {
-                writeTemp(temp, bytes);
-                BookParser.Parsed parsed = BookParser.parse(temp, name);
-                if (parsed == null || parsed.isEmpty()) {
-                    throw new IllegalStateException("这本 " + BookParser.extOf(name)
-                            + " 没解析出正文，可能不是标准文件");
-                }
-                List<Chapter> chapters = ChapterBuilder.buildForReader(parsed.mText, parsed.mHeadings);
-                return new Imported(parsed.mText, chapters);
-            } finally {
-                if (!temp.delete()) {
-                    temp.deleteOnExit();
+    /** 把所选文件流式拷到缓存目录，返回临时文件 */
+    private File copyToTemp(Uri uri) throws IOException {
+        File temp = File.createTempFile("import_", ".bin", getCacheDir());
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) {
+                throw new IOException("无法打开所选文件");
+            }
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                byte[] buf = new byte[BUF_SIZE];
+                int len;
+                while ((len = in.read(buf)) > 0) {
+                    out.write(buf, 0, len);
                 }
             }
+        } catch (IOException e) {
+            if (!temp.delete()) {
+                temp.deleteOnExit();
+            }
+            throw e;
         }
-        String text = decode(bytes);
+        return temp;
+    }
+
+    /** 按扩展名分派：EPUB / DOCX / MOBI 走 BookParser，其余按纯文本解码 */
+    private Imported parseFile(String name, File file) throws IOException {
+        if (BookParser.isZipBook(name) || BookParser.isMobiBook(name)) {
+            BookParser.Parsed parsed = BookParser.parse(file, name);
+            if (parsed == null || parsed.isEmpty()) {
+                throw new IllegalStateException("这本 " + BookParser.extOf(name)
+                        + " 没解析出正文，可能不是标准文件");
+            }
+            List<Chapter> chapters = ChapterBuilder.buildForReader(parsed.mText, parsed.mHeadings);
+            return new Imported(parsed.mText, chapters);
+        }
+        String text = decode(readFileBytes(file));
         return new Imported(text, ChapterBuilder.buildForReader(text, null));
     }
 
-    private static void writeTemp(File temp, byte[] bytes) throws IOException {
-        try (FileOutputStream out = new FileOutputStream(temp)) {
-            out.write(bytes);
+    /** 按文件大小一次分配读完整个文件 */
+    private static byte[] readFileBytes(File file) throws IOException {
+        long size = file.length();
+        if (size <= 0 || size > Integer.MAX_VALUE) {
+            throw new IOException("文件大小异常：" + size);
+        }
+        byte[] bytes = new byte[(int) size];
+        try (FileInputStream in = new FileInputStream(file)) {
+            int off = 0;
+            while (off < bytes.length) {
+                int n = in.read(bytes, off, bytes.length - off);
+                if (n < 0) {
+                    break;
+                }
+                off += n;
+            }
+            if (off == bytes.length) {
+                return bytes;
+            }
+            byte[] shorter = new byte[off];
+            System.arraycopy(bytes, 0, shorter, 0, off);
+            return shorter;
         }
     }
 
@@ -348,21 +389,6 @@ public class ShelfActivity extends AppCompatActivity {
             }
         }
         return DEFAULT_BOOK_NAME;
-    }
-
-    private byte[] readAll(Uri uri) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
-            if (in == null) {
-                throw new IOException("无法打开所选文件");
-            }
-            byte[] buf = new byte[BUF_SIZE];
-            int len;
-            while ((len = in.read(buf)) > 0) {
-                out.write(buf, 0, len);
-            }
-        }
-        return out.toByteArray();
     }
 
     private static String stripExtension(String name) {
