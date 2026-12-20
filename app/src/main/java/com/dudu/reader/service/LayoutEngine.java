@@ -388,8 +388,11 @@ public class LayoutEngine {
 
         for (int i = 0; i < lines.size() && pages.size() < MAX_PAGES; i++) {
             Line line = lines.get(i);
-            float cost = line.mIsTitle ? titleScale : 1f;
-            if (line.mIsParaEnd && i < lines.size() - 1) {
+            float lineCost = line.mIsTitle ? titleScale : 1f;
+            // 段间距只算同一页相邻两行之间：页首行前面是上一页，页末行后面没有下一行，
+            // 都不扣 —— 与渲染端「页末行不加段距」同一口径，页尾不再白扣 0.32 行
+            float cost = lineCost;
+            if (i > from && lines.get(i - 1).mIsParaEnd) {
                 cost += PARA_GAP_LINES;
             }
             if (used + cost > lpp + 1e-9 && used > 0) {
@@ -397,6 +400,7 @@ public class LayoutEngine {
                 pageStart = line.mStart;
                 from = i;
                 used = 0;
+                cost = lineCost;
             }
             used += cost;
         }

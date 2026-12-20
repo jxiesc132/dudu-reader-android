@@ -45,6 +45,8 @@ public class SettingsSheet {
     }
 
     private static final int CHIP_RADIUS_DP = 18;
+    /** 字号快捷档每行最多放几个 chip */
+    private static final int PRESETS_PER_ROW = 3;
     private static final int SWATCH_SIZE_DP = 40;
     private static final int SHEET_RADIUS_DP = 20;
     /** 按住 −/＋ 的首次重复延迟与重复间隔 */
@@ -88,6 +90,7 @@ public class SettingsSheet {
     private LinearLayout mAnimRow;
     private LinearLayout mPyRow;
     private LinearLayout mThemeRow;
+    private LinearLayout mFontPresetRow;
     private Theme.Palette mPalette;
     private final Handler mStepHandler = new Handler(Looper.getMainLooper());
     private Runnable mStepRepeat;
@@ -166,6 +169,7 @@ public class SettingsSheet {
 
         mFontSeek.setProgress(Theme.indexOfFontSize(mSettings.getFontSize()));
         mFontValue.setText(mSettings.getFontSize() + " rpx");
+        buildFontPresetRow();
         int lineIdx = lineIndexOf(mSettings.getLineHeight());
         mLineSeek.setProgress(lineIdx);
         mLineValue.setText(String.format(Locale.ROOT, "%.1f×", Theme.LINE_HEIGHTS[lineIdx]));
@@ -181,6 +185,7 @@ public class SettingsSheet {
         mChipRow = root.findViewById(R.id.chipRow);
         mFontTitle = root.findViewById(R.id.fontTitle);
         mFontSeek = root.findViewById(R.id.fontSeek);
+        mFontPresetRow = root.findViewById(R.id.fontPresetRow);
         mFontValue = root.findViewById(R.id.fontValue);
         mFontMinus = root.findViewById(R.id.fontMinus);
         mFontPlus = root.findViewById(R.id.fontPlus);
@@ -355,6 +360,7 @@ public class SettingsSheet {
         mFontValue.setText(size + " rpx");
         mFontSeek.setProgress(index);
         refreshStepButtons();
+        buildFontPresetRow();
         mHost.onRepaginate();
         buildAnimRow();
     }
@@ -395,6 +401,30 @@ public class SettingsSheet {
         btn.setBackground(bg);
         btn.setTextColor(isEnabled ? mPalette.mFg : Theme.mix(mPalette.mFg, mPalette.mBg, 0.6f));
         btn.setAlpha(isEnabled ? 1f : 0.45f);
+    }
+
+    /** 字号快捷档：标准 / 舒适 / 大字 / 特大 / 超大，点一下直接切到对应档位（每行最多 3 个） */
+    private void buildFontPresetRow() {
+        if (mFontPresetRow == null) {
+            return;
+        }
+        mFontPresetRow.removeAllViews();
+        int current = mSettings.getFontSize();
+        LinearLayout row = null;
+        for (int i = 0; i < Theme.FONT_PRESETS.length; i++) {
+            if (i % PRESETS_PER_ROW == 0) {
+                row = new LinearLayout(mActivity);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setLayoutParams(new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                mFontPresetRow.addView(row);
+            }
+            int size = Theme.FONT_PRESETS[i];
+            String name = i < Theme.FONT_PRESET_NAMES.length ? Theme.FONT_PRESET_NAMES[i] : String.valueOf(size);
+            TextView chip = addChip(row, v -> applyFontIndex(Theme.indexOfFontSize(size)));
+            chip.setText(name + " " + size);
+            styleChip(chip, size == current);
+        }
     }
 
     private void buildAnimRow() {

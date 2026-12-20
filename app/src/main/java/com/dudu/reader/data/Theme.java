@@ -42,8 +42,9 @@ public final class Theme {
             140, 160, 180, 200, 220, 240
     };
 
-    public static final String[] FONT_PRESET_NAMES = {"标准", "大字", "超大"};
-    public static final int[] FONT_PRESETS = {40, 120, 240};
+    /** 字号快捷档：标准 / 舒适 / 大字 / 特大 / 超大，与小程序预设一致并补上中间两档 */
+    public static final String[] FONT_PRESET_NAMES = {"标准", "舒适", "大字", "特大", "超大"};
+    public static final int[] FONT_PRESETS = {40, 60, 120, 180, 240};
 
     /** 翻页动画三档：平推（整页平移）、翻卷（纯 2D 仿真翻页）、无动画 */
     public static final String[] PAGE_ANIMS = {"slide", "curl", "none"};

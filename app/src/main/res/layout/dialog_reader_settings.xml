@@ -84,6 +84,14 @@
                 android:textSize="14sp" />
         </LinearLayout>
 
+        <!-- 字号快捷档：标准 / 舒适 / 大字 / 特大 / 超大，一键切档（分两行排，避免横向裁切） -->
+        <LinearLayout
+            android:id="@+id/fontPresetRow"
+            android:orientation="vertical"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp" />
+
         <!-- 行距滑杆 -->
         <LinearLayout
             android:orientation="horizontal"

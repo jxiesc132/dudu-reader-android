@@ -2,9 +2,21 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.3 正式版，2026-12-20）
+## 当前状态（v1.4 正式版，2026-12-20）
 
-`bash tools/check.sh` 全绿（10 套 / 2525 条断言，失败 0）。v1.2 已装真机验证（HONOR 300 Pro / Android 17）；v1.3 改动见下方「v1.3 变更」。
+`bash tools/check.sh` 全绿（10 套 / 2525 条断言，失败 0）。v1.4 已装真机验证（HONOR 300 Pro / Android 17）；v1.4 改动见下方「v1.4 变更」。
+
+### v1.4 变更（2026-12-20）
+
+- **阅读页底部留白修复**：分页预算原来在每个段末行后扣 0.32 行段距（`PARA_GAP_LINES`），但安卓渲染端从没画这段间距，页尾白扣 → 每页底部空出 0.3–1.6 行
+  - `RubyLine` 带 `mIsParaEnd`；`RubyTextView.drawPage` 在段末行后（页末行除外）画 `cap.mParaGapPx`，`hitTestCell` / `measureContentHeight` 同步
+  - `LayoutEngine.splitPages` 改为「段间距只算同一页相邻两行之间」：页首行前不扣、页末行后不扣，与渲染口径一致；同页两段之间的 0.32 行照画
+  - 小程序同步：`text-paginator.js` 的 `splitPages` 同口径、`reader.js` 页末行 `gap` 置 0、`self-check.js` 预算断言同步（536 通过 0 失败）
+  - 实测（60rpx《满唐华彩》第 1 章）：原 46 页 → 45 页，平均剩余 0.79 行 → 0.64 行，剩余 >1 行的页 0；12 本书 × 9 档字号 × 2 注音档 32 万页审计 0 溢出；真机同页文字底 2209 → 2411，连翻多页留白 53–248px（0.3–1.5 行）
+- **字号快捷档补齐**：`Theme.FONT_PRESETS` 3 档 → 5 档（标准 40 / 舒适 60 / 大字 120 / 特大 180 / 超大 240），设置面板字号滑杆下按行排 chip，点一下直接切档并重排
+- **顶栏显示书名**：顶栏左侧改「书名 + 章节」两行（书名 11sp 更淡、章节 13sp），默认仍隐藏，点屏幕中部呼出才显示；点标题块照旧打开目录
+- `tools/RenderCheck` 新增 `checkFill`：每页校验渲染高度 ≤ 可用高度、预算口径放不下下一行（防留白回退），200 条全过
+- 版本：`versionCode 5` / `versionName 1.4`
 
 ### v1.3 变更（2026-12-20）
 
@@ -70,11 +82,11 @@
 
 ```bash
 bash tools/build-apk.sh      # 调试包
-bash tools/build-release.sh  # 正式签名包（v1.3）
+bash tools/build-release.sh  # 正式签名包（v1.4）
 ```
 
 调试包产物：`app/build/outputs/apk/debug/app-debug.apk`（约 89 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
-正式包产物：`build/dudu-reader-release.apk`（约 41 MB，`versionCode 4` / `versionName 1.3`；只含 arm64-v8a，release 走 R8）。
+正式包产物：`build/dudu-reader-release.apk`（约 41 MB，`versionCode 5` / `versionName 1.4`；只含 arm64-v8a，release 走 R8）。
 正式签名：`D:/workbuddy/dudu-release/dudu-release.jks`（RSA 4096，有效期 30 年，不入库），
 密码在仓库根 `keystore.properties`（已被 `.gitignore` 忽略）；`dudu-lineage.bin` 记录「调试签名 → 发布签名」轮换，
 Android 13+ 用发布签名、Android 7~12 沿用调试签名，所以已装的调试版可直接覆盖升级（保留数据）。

@@ -8,6 +8,7 @@ import java.util.List;
 /**
  * 把注音片段与行定义合成渲染行：每行一组单元格，单元格宽度以「汉字格」为单位。
  * 非段落末行两端对齐，标题行单独标记，段首缩进按单元格宽度换算。
+ * 段落末行带标记：分页预算在同页两行之间扣 0.32 行段距，渲染端按同样口径画（页末行不画）。
  */
 public class RubyLine {
 
@@ -34,14 +35,18 @@ public class RubyLine {
     public final boolean mIsJustify;
     public final float mIndentEm;
     public final boolean mIsTitle;
+    /** 段落末行：渲染时行后要加一段段间距，和分页预算的 0.32 行对应（页末行除外） */
+    public final boolean mIsParaEnd;
     public final int mStart;
     public final int mEnd;
 
-    RubyLine(List<Unit> units, boolean isJustify, float indentEm, boolean isTitle, int start, int end) {
+    RubyLine(List<Unit> units, boolean isJustify, float indentEm, boolean isTitle,
+             boolean isParaEnd, int start, int end) {
         mUnits = units;
         mIsJustify = isJustify;
         mIndentEm = indentEm;
         mIsTitle = isTitle;
+        mIsParaEnd = isParaEnd;
         mStart = start;
         mEnd = end;
     }
@@ -89,7 +94,7 @@ public class RubyLine {
                 continue;
             }
             out.add(new RubyLine(units, !def.mIsParaEnd, def.mIndent * cap.mCellEm,
-                    def.mIsTitle, def.mStart, def.mEnd));
+                    def.mIsTitle, def.mIsParaEnd, def.mStart, def.mEnd));
         }
         return out;
     }

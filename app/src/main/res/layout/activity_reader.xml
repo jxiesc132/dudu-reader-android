@@ -15,7 +15,7 @@
         android:paddingTop="12dp"
         android:paddingBottom="6dp" />
 
-    <!-- 顶部工具条：默认隐藏，点屏幕中部从上方滑出；章节标题可点开目录 -->
+    <!-- 顶部工具条：默认隐藏，点屏幕中部从上方滑出；书名 + 章节标题（章节可点开目录） -->
     <LinearLayout
         android:id="@+id/topBar"
         android:orientation="horizontal"
@@ -28,20 +28,39 @@
         android:visibility="gone"
         android:gravity="center_vertical">
 
-        <TextView
-            android:id="@+id/chapterLabel"
+        <LinearLayout
+            android:id="@+id/titleBlock"
+            android:orientation="vertical"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:textSize="13sp"
-            android:textColor="#8A8578"
-            android:maxLines="1"
-            android:ellipsize="end"
-            android:clickable="true"
             android:paddingLeft="8dp"
             android:paddingRight="8dp"
-            android:paddingTop="10dp"
-            android:paddingBottom="10dp" />
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:id="@+id/bookLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="11sp"
+                android:textColor="#8A8578"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/chapterLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="13sp"
+                android:textColor="#8A8578"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:paddingTop="2dp"
+                android:paddingBottom="2dp" />
+        </LinearLayout>
 
         <Button
             android:id="@+id/bookmarkBtn"

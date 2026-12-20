@@ -175,12 +175,17 @@ public class RubyTextView extends View {
         float left = getPaddingLeft();
         float avail = getWidth() - getPaddingRight() - left;
         float top = getPaddingTop();
-        for (RubyLine line : lines) {
+        for (int i = 0; i < lines.size(); i++) {
+            RubyLine line = lines.get(i);
             float lineHeight = line.mIsTitle ? cap.mTitleLineHeightPx : cap.mLineHeightPx;
             if (top >= getHeight()) {
                 return;
             }
             drawLine(canvas, line, left, avail, top, lineHeight, cap);
+            // 段末行后留 0.32 行段间距，与分页预算的 PARA_GAP_LINES 对齐；页末行不加（分页预算也不扣）
+            if (line.mIsParaEnd && i < lines.size() - 1) {
+                top += cap.mParaGapPx;
+            }
             top += lineHeight;
         }
     }
@@ -257,12 +262,17 @@ public class RubyTextView extends View {
         float left = getPaddingLeft();
         float avail = getWidth() - getPaddingRight() - left;
         float top = getPaddingTop();
-        for (RubyLine line : mLines) {
+        for (int i = 0; i < mLines.size(); i++) {
+            RubyLine line = mLines.get(i);
             float lineHeight = line.mIsTitle ? mTitleLineHeightPx : mLineHeightPx;
             if (touchY >= top && touchY < top + lineHeight) {
                 return hitInLine(line, touchX - left, avail);
             }
             top += lineHeight;
+            // 段间距落在两行之间，点到这里不算任何一行
+            if (line.mIsParaEnd && i < mLines.size() - 1) {
+                top += mCap.mParaGapPx;
+            }
         }
         return -1;
     }
@@ -281,11 +291,15 @@ public class RubyTextView extends View {
         return -1;
     }
 
-    /** 当前页渲染所需总高度 */
+    /** 当前页渲染所需总高度：行高累加 + 段末行后的段间距 */
     public float measureContentHeight() {
         float total = 0;
-        for (RubyLine line : mLines) {
+        for (int i = 0; i < mLines.size(); i++) {
+            RubyLine line = mLines.get(i);
             total += line.mIsTitle ? mTitleLineHeightPx : mLineHeightPx;
+            if (line.mIsParaEnd && i < mLines.size() - 1 && mCap != null) {
+                total += mCap.mParaGapPx;
+            }
         }
         return total;
     }

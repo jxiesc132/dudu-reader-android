@@ -11,6 +11,8 @@ public class RenderCheck {
     private static int sPass;
     private static int sFail;
     private static String sFirstError = "";
+    /** 当前校验用例的行容量，checkFill 用它算渲染高度 */
+    private static LayoutEngine.Capacity mLastCap;
 
     private static final int WINDOW_WIDTH = 375;
     private static final float CONTENT_HEIGHT = 520f;
@@ -52,6 +54,7 @@ public class RenderCheck {
         float titleSize = titleFontSizeOf(fontSize);
         LayoutEngine.Capacity cap = LayoutEngine.calcCapacity(WINDOW_WIDTH, fontSize, titleSize,
                 CONTENT_HEIGHT, pyLevel, 2.0f, true, PADDING);
+        mLastCap = cap;
         List<LayoutEngine.Line> lines = LayoutEngine.wrapLines(text, cap, -1, false, true, 1);
         List<LayoutEngine.Page> pages = LayoutEngine.splitPages(text, cap, lines);
 
@@ -91,7 +94,52 @@ public class RenderCheck {
                 return false;
             }
         }
+        return checkFill(label, page, rubyLines, lines);
+    }
+
+    /**
+     * 分页预算与渲染口径必须一致：
+     * 1) 页内渲染高度（行高 + 同页段末行后的段间距）不超过可用高度；
+     * 2) 按分页预算（行高权重 + 同页段末行后的 0.32 行）再放下一行会超出，页面是填满的。
+     */
+    private static boolean checkFill(String label, LayoutEngine.Page page, List<RubyLine> rubyLines,
+                                     List<LayoutEngine.Line> lines) {
+        float rendered = 0f;
+        for (int i = 0; i < rubyLines.size(); i++) {
+            RubyLine line = rubyLines.get(i);
+            rendered += line.mIsTitle ? mLastCap.mTitleLineHeightPx : mLastCap.mLineHeightPx;
+            if (line.mIsParaEnd && i < rubyLines.size() - 1) {
+                rendered += mLastCap.mParaGapPx;
+            }
+        }
+        float limit = mLastCap.mContentHeightPx;
+        if (rendered > limit + 1e-2f) {
+            return fail(label, "页高溢出 渲染=" + rendered + " > 可用=" + limit);
+        }
+        float budget = 0f;
+        for (int i = page.mLineFrom; i < page.mLineTo; i++) {
+            budget += budgetCost(lines.get(i), i > page.mLineFrom && lines.get(i - 1).mIsParaEnd);
+        }
+        if (budget > mLastCap.mLinesPerPage + 1e-3f) {
+            return fail(label, "页预算溢出 " + budget + " > " + mLastCap.mLinesPerPage);
+        }
+        if (page.mLineTo < lines.size()) {
+            float nextCost = budgetCost(lines.get(page.mLineTo),
+                    page.mLineTo > page.mLineFrom && lines.get(page.mLineTo - 1).mIsParaEnd);
+            if (budget + nextCost <= mLastCap.mLinesPerPage + 1e-3f) {
+                return fail(label, "页未填满 预算=" + budget + " 下一行=" + nextCost);
+            }
+        }
         return true;
+    }
+
+    /** 与 LayoutEngine.splitPages 相同的行预算口径：段间距只算同页两行之间 */
+    private static float budgetCost(LayoutEngine.Line line, boolean isGapBefore) {
+        float cost = line.mIsTitle ? Math.max(1f, mLastCap.mTitleScale) : 1f;
+        if (isGapBefore) {
+            cost += 0.32f;
+        }
+        return cost;
     }
 
     /** 行的单元格必须正好覆盖行区间：偏移连续、字符一致、宽度为正 */

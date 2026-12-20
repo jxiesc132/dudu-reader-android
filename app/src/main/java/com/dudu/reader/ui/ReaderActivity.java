@@ -123,6 +123,10 @@ public class ReaderActivity extends AppCompatActivity {
     private PinyinData mPinyinData;
     private RubyTextView mContentView;
     private TextView mChapterLabel;
+    /** 顶栏第一行的书名：只在呼出顶栏时显示，与章节标题同生命周期 */
+    private TextView mBookLabel;
+    /** 顶栏左侧标题块（书名 + 章节），点它打开目录 */
+    private View mTitleBlock;
     private TextView mPageLabel;
     private View mRoot;
     private LinearLayout mTopBar;
@@ -416,6 +420,8 @@ public class ReaderActivity extends AppCompatActivity {
         mBottomBar = findViewById(R.id.bottomBar);
         mContentView = findViewById(R.id.contentView);
         mChapterLabel = findViewById(R.id.chapterLabel);
+        mBookLabel = findViewById(R.id.bookLabel);
+        mTitleBlock = findViewById(R.id.titleBlock);
         mPageLabel = findViewById(R.id.pageLabel);
         mSpeakBtn = findViewById(R.id.speakBtn);
         mBookmarkBtn = findViewById(R.id.bookmarkBtn);
@@ -631,7 +637,7 @@ public class ReaderActivity extends AppCompatActivity {
         mSettingsBtn.setOnClickListener(v -> {
             showSettings();
         });
-        mChapterLabel.setOnClickListener(v -> {
+        mTitleBlock.setOnClickListener(v -> {
             scheduleHideTopBar();
             showChapterPicker();
         });
@@ -1213,6 +1219,7 @@ public class ReaderActivity extends AppCompatActivity {
         int globalOffset = chapter.mCharStart + page.mStart;
         double percent = mBook.mTotalChars > 0 ? (double) globalOffset / mBook.mTotalChars * 100 : 0;
         mChapterLabel.setText(chapter.mTitle);
+        mBookLabel.setText(mBook.mTitle);
         refreshBookmarkBtn();
         // 朗读中保留「朗读 n/m」进度，不被翻页标签覆盖
         if (!mTts.isPlaying()) {
@@ -1874,6 +1881,8 @@ public class ReaderActivity extends AppCompatActivity {
         mContentView.setRubyColor(palette.mRuby);
         mContentView.setPageBackground(palette.mBg);
         mChapterLabel.setTextColor(palette.mSub);
+        // 书名比章节标题再淡一点：同色系、弱一级，不抢正文
+        mBookLabel.setTextColor(Theme.mix(palette.mSub, palette.mBg, 0.78f));
         mPageLabel.setTextColor(palette.mSub);
         mTimeLabel.setTextColor(palette.mSub);
         mBatteryLabel.setColor(palette.mSub);
