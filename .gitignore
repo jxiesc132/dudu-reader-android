@@ -3,6 +3,9 @@
 build/
 *.apk
 
+# ---- 文档中间产物（使用说明 HTML 等，不入库）----
+output/
+
 # ---- 本机私有配置 ----
 local.properties
 keystore.properties

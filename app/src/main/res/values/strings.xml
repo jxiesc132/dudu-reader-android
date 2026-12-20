@@ -29,4 +29,6 @@
     <string name="model_size">模型约 184MB，只需下载一次，之后完全离线</string>
     <string name="model_failed">模型下载失败：%1$s</string>
     <string name="opening">正在打开…</string>
+    <string name="about">关于</string>
+    <string name="importing">正在导入…</string>
 </resources>

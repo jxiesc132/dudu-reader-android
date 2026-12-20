@@ -1,6 +1,8 @@
 package com.dudu.reader.ui;
 
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.net.Uri;
@@ -42,7 +44,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 书架页：导入 TXT、列出书籍、点书进阅读页。
+ * 书架页：导入书籍、列出书籍、长按菜单（置顶 / 删除）、点书进阅读页。
  * 配色、圆角卡片与胶囊按钮跟阅读页同一套（走 ReaderSettings 当前主题）。
  *
  * @author AI-Generated
@@ -51,6 +53,12 @@ public class ShelfActivity extends AppCompatActivity {
 
     private static final String DEFAULT_BOOK_NAME = "未知书籍.txt";
     private static final int BUF_SIZE = 8192;
+    /** 关于页里的第三方组件说明 */
+    private static final String ABOUT_LICENSES = "第三方组件：\n"
+            + "· sherpa-onnx（Apache-2.0）\n"
+            + "· ONNX Runtime（MIT）\n"
+            + "· Apache Commons Compress（Apache-2.0）\n"
+            + "· AndroidX / Material Components（Apache-2.0）";
 
     private BookService mBookService;
     private BookAdapter mAdapter;
@@ -59,7 +67,12 @@ public class ShelfActivity extends AppCompatActivity {
     private View mTopBar;
     private TextView mTitleLabel;
     private Button mImportBtn;
+    private Button mAboutBtn;
     private Theme.Palette mPalette;
+    /** 是否正在导入，导入期间禁用导入按钮 */
+    private boolean mIsImporting = false;
+    /** 书架读写锁：导入线程与主线程刷新互斥 */
+    private final Object mBookLock = new Object();
 
     private final ActivityResultLauncher<String[]> mOpenFile =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
@@ -79,6 +92,7 @@ public class ShelfActivity extends AppCompatActivity {
         mTitleLabel = findViewById(R.id.titleLabel);
         mEmptyHint = findViewById(R.id.emptyHint);
         mImportBtn = findViewById(R.id.importBtn);
+        mAboutBtn = findViewById(R.id.aboutBtn);
         mBookService = new BookService(getFilesDir().getAbsolutePath());
         RecyclerView list = findViewById(R.id.bookList);
         list.setLayoutManager(new LinearLayoutManager(this));
@@ -89,6 +103,7 @@ public class ShelfActivity extends AppCompatActivity {
                 "text/plain", "application/epub+zip",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "application/x-mobipocket-ebook", "application/vnd.amazon.ebook", "*/*"}));
+        mAboutBtn.setOnClickListener(v -> showAboutDialog());
         refresh();
     }
 
@@ -107,21 +122,67 @@ public class ShelfActivity extends AppCompatActivity {
         startActivity(intent);
     }
 
-    /** 长按书籍卡片：置顶 / 取消置顶 */
-    private void showPinDialog(BookService.Book book) {
+    /** 长按书籍卡片：置顶 / 删除 */
+    private void showBookMenu(BookService.Book book) {
         boolean isPin = !book.mIsPinned;
+        String[] items = {isPin ? "置顶" : "取消置顶", "删除本书"};
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(book.mTitle)
-                .setMessage(isPin ? "把这本书置顶到书架最前？" : "取消置顶后，这本书按最近阅读排序")
-                .setPositiveButton(isPin ? "置顶" : "取消置顶", (d, w) -> {
-                    mBookService.setPinned(book.mId, isPin);
-                    Toast.makeText(this, isPin ? "已置顶" : "已取消置顶", Toast.LENGTH_SHORT).show();
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        synchronized (mBookLock) {
+                            mBookService.setPinned(book.mId, isPin);
+                        }
+                        Toast.makeText(this, isPin ? "已置顶" : "已取消置顶", Toast.LENGTH_SHORT).show();
+                        refresh();
+                    } else {
+                        confirmRemove(book);
+                    }
+                })
+                .create();
+        dialog.show();
+        UiStyle.styleDialog(dialog, palette());
+    }
+
+    /** 删除书籍前二次确认 */
+    private void confirmRemove(BookService.Book book) {
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("删除《" + book.mTitle + "》？")
+                .setMessage("这本书的正文、阅读进度、书签和手动注音都会一起删掉，不能恢复")
+                .setPositiveButton("删除", (d, w) -> {
+                    synchronized (mBookLock) {
+                        mBookService.removeBook(book.mId);
+                    }
+                    Toast.makeText(this, "已删除：" + book.mTitle, Toast.LENGTH_SHORT).show();
                     refresh();
                 })
                 .setNegativeButton("取消", null)
                 .create();
         dialog.show();
-        UiStyle.styleDialog(dialog, mPalette != null ? mPalette : Theme.paletteOf("paper"));
+        UiStyle.styleDialog(dialog, palette());
+    }
+
+    /** 关于页：版本号与第三方组件 */
+    private void showAboutDialog() {
+        String version = "1.2";
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            version = info.versionName;
+        } catch (PackageManager.NameNotFoundException ignored) {
+            // 取不到版本号时用默认值
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.about) + " · " + getString(R.string.app_name))
+                .setMessage("版本 " + version + "\n\n" + ABOUT_LICENSES)
+                .setPositiveButton("知道了", null)
+                .create();
+        dialog.show();
+        UiStyle.styleDialog(dialog, palette());
+    }
+
+    /** 当前主题配色 */
+    private Theme.Palette palette() {
+        return mPalette != null ? mPalette : Theme.paletteOf("paper");
     }
 
     /** 按当前主题刷书架：底色、顶栏、标题、卡片、导入按钮 */
@@ -131,60 +192,101 @@ public class ShelfActivity extends AppCompatActivity {
         mTopBar.setBackgroundColor(mPalette.mBorder);
         mTitleLabel.setTextColor(mPalette.mFg);
         mEmptyHint.setTextColor(mPalette.mSub);
-        PillButton.style(mImportBtn, mPalette, true, true);
+        PillButton.style(mImportBtn, mPalette, true, !mIsImporting);
+        PillButton.style(mAboutBtn, mPalette, false, true);
         UiStyle.edgeToEdge(this, mPalette);
         UiStyle.applyInsets(mRoot, mTopBar);
         mAdapter.notifyDataSetChanged();
     }
 
     private void refresh() {
-        List<BookService.Book> books = mBookService.sortByRecent();
+        List<BookService.Book> books;
+        synchronized (mBookLock) {
+            books = mBookService.sortByRecent();
+        }
         mAdapter.setBooks(books);
         mEmptyHint.setVisibility(books.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
+    /** 后台导入：读文件、解析、落盘都在导入线程，完成后回主线程打开 */
     private void importBook(Uri uri) {
+        if (mIsImporting) {
+            return;
+        }
+        mIsImporting = true;
+        mImportBtn.setEnabled(false);
+        mImportBtn.setText(R.string.importing);
+        new Thread(() -> runImport(uri), "shelf-import").start();
+    }
+
+    /** 导入线程主体：读文件并解析，成功或失败都回主线程收尾 */
+    private void runImport(Uri uri) {
         try {
             String name = getDisplayName(uri);
             byte[] bytes = readAll(uri);
-            BookService.Book dup = mBookService.findDuplicate(name, bytes.length);
+            String title = stripExtension(name);
+            Imported imported = parseBytes(name, bytes);
+            BookService.Book book = saveImported(name, title, bytes.length, imported);
+            runOnUiThread(() -> onImported(book));
+        } catch (IOException e) {
+            String message = e.getMessage();
+            runOnUiThread(() -> onImportFailed(message));
+        } catch (RuntimeException e) {
+            // 解析库抛出的各种运行时异常都兜住，否则线程静默退出、按钮一直停在「正在导入…」
+            String message = e.getMessage();
+            runOnUiThread(() -> onImportFailed(message));
+        }
+    }
+
+    /** 查重、分配 id、写正文与书目，返回落库后的书 */
+    private BookService.Book saveImported(String name, String title, int size, Imported imported) {
+        synchronized (mBookLock) {
+            BookService.Book dup = mBookService.findDuplicate(name, size);
             BookService.Book book = dup != null ? dup : new BookService.Book();
             if (book.mId == null || book.mId.isEmpty()) {
                 // 正文文件按 id 命名，必须先把 id 定下来，否则会写成 null.txt
                 book.mId = BookService.newId();
             }
-            book.mTitle = stripExtension(name);
+            book.mTitle = title;
             book.mFileName = name;
-            book.mFileSize = bytes.length;
-
-            File temp = File.createTempFile("import_", ".bin", getCacheDir());
-            try {
-                writeTemp(temp, bytes);
-                Imported imported = parseContent(temp, name, bytes);
-                book.mTotalChars = imported.mText.length();
-                book.mChapterCount = imported.mChapterList.size();
-                book.mTextPath = mBookService.saveBookFile(book.mId,
-                        imported.mText.getBytes(StandardCharsets.UTF_8));
-            } finally {
-                if (!temp.delete()) {
-                    temp.deleteOnExit();
-                }
-            }
-
+            book.mFileSize = size;
+            book.mTotalChars = imported.mText.length();
+            book.mChapterCount = imported.mChapterList.size();
+            book.mTextPath = mBookService.saveBookFile(book.mId,
+                    imported.mText.getBytes(StandardCharsets.UTF_8));
             if (dup != null) {
                 mBookService.updateBook(book.mId, book.toMap());
             } else {
                 mBookService.addBook(book);
             }
-            Toast.makeText(this, "已导入：" + book.mTitle, Toast.LENGTH_SHORT).show();
-            refresh();
-            // 导入完直接打开阅读，和书架点进去是同一条路
-            openBook(book);
-        } catch (IOException e) {
-            Toast.makeText(this, "导入失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
-        } catch (IllegalStateException e) {
-            Toast.makeText(this, "导入失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            return book;
         }
+    }
+
+    /** 导入成功：恢复按钮、刷新书架并打开这本书 */
+    private void onImported(BookService.Book book) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        mIsImporting = false;
+        mImportBtn.setEnabled(true);
+        mImportBtn.setText(R.string.import_book);
+        Toast.makeText(this, "已导入：" + book.mTitle, Toast.LENGTH_SHORT).show();
+        refresh();
+        // 导入完直接打开阅读，和书架点进去是同一条路
+        openBook(book);
+    }
+
+    /** 导入失败：恢复按钮并提示原因 */
+    private void onImportFailed(String message) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        mIsImporting = false;
+        mImportBtn.setEnabled(true);
+        mImportBtn.setText(R.string.import_book);
+        String reason = message == null || message.isEmpty() ? "文件读不出来" : message;
+        Toast.makeText(this, "导入失败：" + reason, Toast.LENGTH_LONG).show();
     }
 
     /** 解析结果：全文 + 章节列表 */
@@ -199,15 +301,23 @@ public class ShelfActivity extends AppCompatActivity {
     }
 
     /** 按扩展名分派：EPUB / DOCX / MOBI 走 BookParser，其余按纯文本解码 */
-    private Imported parseContent(File temp, String name, byte[] bytes) {
+    private Imported parseBytes(String name, byte[] bytes) throws IOException {
         if (BookParser.isZipBook(name) || BookParser.isMobiBook(name)) {
-            BookParser.Parsed parsed = BookParser.parse(temp, name);
-            if (parsed == null || parsed.isEmpty()) {
-                throw new IllegalStateException("这本 " + BookParser.extOf(name)
-                        + " 没解析出正文，可能不是标准文件");
+            File temp = File.createTempFile("import_", ".bin", getCacheDir());
+            try {
+                writeTemp(temp, bytes);
+                BookParser.Parsed parsed = BookParser.parse(temp, name);
+                if (parsed == null || parsed.isEmpty()) {
+                    throw new IllegalStateException("这本 " + BookParser.extOf(name)
+                            + " 没解析出正文，可能不是标准文件");
+                }
+                List<Chapter> chapters = ChapterBuilder.buildForReader(parsed.mText, parsed.mHeadings);
+                return new Imported(parsed.mText, chapters);
+            } finally {
+                if (!temp.delete()) {
+                    temp.deleteOnExit();
+                }
             }
-            List<Chapter> chapters = ChapterBuilder.buildForReader(parsed.mText, parsed.mHeadings);
-            return new Imported(parsed.mText, chapters);
         }
         String text = decode(bytes);
         return new Imported(text, ChapterBuilder.buildForReader(text, null));
@@ -292,7 +402,7 @@ public class ShelfActivity extends AppCompatActivity {
             holder.mPin.setTextColor(palette.mRuby);
             holder.itemView.setOnClickListener(v -> openBook(book));
             holder.itemView.setOnLongClickListener(v -> {
-                showPinDialog(book);
+                showBookMenu(book);
                 return true;
             });
         }

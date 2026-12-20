@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -32,6 +33,7 @@ import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
@@ -2212,6 +2214,28 @@ public class ReaderActivity extends AppCompatActivity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (mVoicePanel != null) {
             mVoicePanel.onRequestPermissionsResult(requestCode, grantResults);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // 转屏不重建页面：尺寸变化由 contentView 的布局监听触发重排，
+        // 这里只收掉进行中的翻页动画，免得动画层还拿着旧尺寸的位图
+        if (mIsTurning) {
+            mIsTurning = false;
+            mDragBegun = false;
+            if (mTurnFrame != null) {
+                mHandler.removeCallbacks(mTurnFrame);
+                mTurnFrame = null;
+            }
+            if (mContentView != null) {
+                mContentView.endTurn();
+            }
+            resetTurnStat();
+        }
+        if (mSettings != null) {
+            applyFullscreen();
         }
     }
 

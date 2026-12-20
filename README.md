@@ -2,9 +2,20 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.1 正式版，2026-12-19）
+## 当前状态（v1.2 正式版，2026-12-20）
 
-`bash tools/check.sh` 全绿（10 套 / 2525 条断言，失败 0），正式签名 APK 已装真机验证（HONOR 300 Pro / Android 17）。
+`bash tools/check.sh` 全绿（10 套 / 2525 条断言，失败 0）。v1.1 已装真机验证（HONOR 300 Pro / Android 17）；v1.2 改动见下方「v1.2 变更」。
+
+### v1.2 变更（2026-12-20）
+
+- **书架删除入口**：长按卡片弹菜单「置顶/取消置顶 · 删除本书」，删除二次确认，`BookService.removeBook()` 连正文、进度、书签、手动注音一起清掉
+- **导入移到后台线程**：读文件、解析、落盘都在 `shelf-import` 线程，导入中导入按钮禁用并显示「正在导入…」；书架读写用 `mBookLock` 互斥
+- **旋转屏幕不重建**：三个 Activity 加 `android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"`，`ReaderActivity` 在 `onConfigurationChanged` 收掉进行中的翻页动画，尺寸变化由既有布局监听触发重排
+- **APK 瘦身**：`abiFilters` 只留 `arm64-v8a`（去掉 39.8MB 的 x86_64 .so）；release 开 R8（`minifyEnabled true`），`proguard-rules.pro` 整包 keep `com.k2fsa.sherpa.onnx.**`（JNI 按字段名反射）、native 方法、自定义 View 与 Activity。APK 87.7MB → 42.6MB（`classes.dex` 10.9MB → 2.2MB）
+- **roundIcon 自适应**：补 `mipmap-anydpi-v26/ic_launcher_round.xml`
+- **关于页**：书架顶栏「关于」按钮，显示版本号与第三方组件（sherpa-onnx / ONNX Runtime / commons-compress / AndroidX）
+- **LICENSE**：仓库根补 MIT `LICENSE`；`.gitignore` 加 `output/`
+- 版本：`versionCode 3` / `versionName 1.2`
 
 **阅读**
 - 注音引擎：四档注音（不注/低频/高频/全注）、多音字定音、同字去重、手动改读音、run-length
@@ -17,7 +28,7 @@
 - 字库：系统默认 / 导入 TTF / 删除字体
 - 书签：长按书签按钮加/删当前页；点书签按钮打开书签列表
 - 生字本：长按正文单字查释义、改读音、加入生字本；菜单里「查字义（新华字典）」弹窗显示拼音、部首、笔画与释义（完整字典包优先，未收录回落内置简表，弹窗内可直接收进生字本）；生字本页可筛选、清除已学会
-- 书架：导入（TXT/EPUB/DOCX/MOBI/AZW3）、查重、进度、最近活动排序（最近读过的置顶，刚导入未读的也置顶）、长按卡片置顶/取消置顶（置顶书排最前、新置顶在前、标记「置顶」）、导入后自动打开阅读、删除清理；卡片副标题为 `N 章 · 百分比 · 格式`
+- 书架：导入（TXT/EPUB/DOCX/MOBI/AZW3，读文件与解析在后台线程，导入中按钮显示「正在导入…」）、查重、进度、最近活动排序（最近读过的置顶，刚导入未读的也置顶）、长按卡片菜单（置顶/取消置顶、删除本书，删除二次确认并清掉正文/进度/书签/手动注音）、导入后自动打开阅读；卡片副标题为 `N 章 · 百分比 · 格式`
 - 编码探测：UTF-8 / GB18030 / GBK / Big5 / UTF-16LE / UTF-16BE 按可疑字符（替换符、私用区、控制符）评分；已被错按 UTF-16LE 解出的乱码正文在读取时自动还原并回写
 - 打开速度：进入阅读页先上「正在打开…」，读正文与目录解析放后台线程（主线程只排版渲染）；目录逐行快速预判，首字不是标题开头或超长的行直接跳过 8 个正则；朗读模型预装载延后 1.2 秒，不抢首屏（真机百万字书 5s → 0.2s 级）
 - 翻章速度：阅读时后台线程预排相邻两章（`wrapLines` + `splitPages` + 手动注音），翻章起手直接命中缓存（`layout` 0ms），落页复用缓存不再重排；真机 12 本最大章 `block`（起手+预渲+落页）39–72ms，`total` 含 620ms 翻卷动画 666–705ms
@@ -48,11 +59,11 @@
 
 ```bash
 bash tools/build-apk.sh      # 调试包
-bash tools/build-release.sh  # 正式签名包（v1.1）
+bash tools/build-release.sh  # 正式签名包（v1.2）
 ```
 
 调试包产物：`app/build/outputs/apk/debug/app-debug.apk`（约 89 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
-正式包产物：`build/dudu-reader-release.apk`（约 88 MB，`versionCode 2` / `versionName 1.1`）。
+正式包产物：`build/dudu-reader-release.apk`（约 41 MB，`versionCode 3` / `versionName 1.2`；只含 arm64-v8a，release 走 R8）。
 正式签名：`D:/workbuddy/dudu-release/dudu-release.jks`（RSA 4096，有效期 30 年，不入库），
 密码在仓库根 `keystore.properties`（已被 `.gitignore` 忽略）；`dudu-lineage.bin` 记录「调试签名 → 发布签名」轮换，
 Android 13+ 用发布签名、Android 7~12 沿用调试签名，所以已装的调试版可直接覆盖升级（保留数据）。
