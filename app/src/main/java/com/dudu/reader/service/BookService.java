@@ -127,6 +127,11 @@ public class BookService {
         return mRoot.resolve("files");
     }
 
+    /** 书籍数据根目录 */
+    public Path rootDir() {
+        return mRoot;
+    }
+
     private List<Map<String, Object>> readBooks() {
         List<Map<String, Object>> books = readBooksRaw();
         if (healBooks(books)) {
@@ -304,7 +309,10 @@ public class BookService {
         if (text.isEmpty()) {
             return null;
         }
-        List<Chapter> chapters = TextParser.parse(text);
+        List<Chapter> chapters = readChapters(bookId);
+        if (chapters.isEmpty()) {
+            chapters = TextParser.parse(text);
+        }
         if (chapters.isEmpty()) {
             return null;
         }
@@ -427,6 +435,7 @@ public class BookService {
         deleteQuietly(mRoot.resolve("manual_" + id + ".json"));
         deleteQuietly(mRoot.resolve("typo_" + id + ".json"));
         deleteQuietly(mRoot.resolve("bookmark_" + id + ".json"));
+        deleteQuietly(mRoot.resolve("chapters_" + id + ".json"));
         deleteQuietly(filesDir().resolve(id + ".txt"));
     }
 
@@ -540,6 +549,100 @@ public class BookService {
             return text;
         } catch (IOException ignored) {
             return "";
+        }
+    }
+
+    /** 保存导入时解析出的章节表，阅读页按同一口径切章 */
+    public void saveChapters(String bookId, List<Chapter> chapters) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (chapters != null) {
+            for (Chapter chapter : chapters) {
+                if (chapter == null) {
+                    continue;
+                }
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("t", chapter.mTitle);
+                row.put("s", chapter.mCharStart);
+                row.put("e", chapter.mCharEnd);
+                rows.add(row);
+            }
+        }
+        try {
+            Files.createDirectories(mRoot);
+            Files.write(mRoot.resolve("chapters_" + bookId + ".json"),
+                    Json.stringify(rows).getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new IllegalStateException("章节表写入失败", e);
+        }
+    }
+
+    /** 读导入时保存的章节表，没有或损坏返回空表 */
+    public List<Chapter> readChapters(String bookId) {
+        List<Chapter> out = new ArrayList<>();
+        Path path = mRoot.resolve("chapters_" + bookId + ".json");
+        try {
+            if (!Files.exists(path)) {
+                return out;
+            }
+            Object parsed = Json.parse(new String(Files.readAllBytes(path), StandardCharsets.UTF_8));
+            for (Object item : Json.asList(parsed)) {
+                Map<String, Object> row = Json.asMap(item);
+                String title = Json.str(row.get("t"));
+                int start = (int) Json.num(row.get("s"));
+                int end = (int) Json.num(row.get("e"));
+                if (title.isEmpty() || start < 0 || end <= start) {
+                    continue;
+                }
+                out.add(new Chapter(title, start, end));
+            }
+        } catch (IOException ignored) {
+            // 章节表损坏时按没有处理，阅读页会退回重新解析
+        }
+        return out;
+    }
+
+    /** 按章节迁移器换算进度、手动注音与错别字修订里的章节下标 */
+    public void remapPositions(String bookId, ChapterRemap remap) {
+        if (remap == null) {
+            return;
+        }
+        Path progressFile = mRoot.resolve("progress_" + bookId + ".json");
+        try {
+            if (Files.exists(progressFile)) {
+                Progress progress = getProgress(bookId);
+                int[] pos = remap.map(progress.mChapterIndex, progress.mCharOffset);
+                if (pos != null) {
+                    progress.mChapterIndex = pos[0];
+                    progress.mCharOffset = pos[1];
+                    Files.write(progressFile, Json.stringify(progress.toMap())
+                            .getBytes(StandardCharsets.UTF_8));
+                }
+            }
+        } catch (IOException ignored) {
+            // 进度迁移失败不影响阅读，下次翻页会按新章表重写
+        }
+        remapKeyedFile(mRoot.resolve("manual_" + bookId + ".json"), remap);
+        remapKeyedFile(mRoot.resolve("typo_" + bookId + ".json"), remap);
+    }
+
+    /** 把「章节下标:偏移」键的文件按迁移器换算，键重复时保留先到的一条 */
+    private static void remapKeyedFile(Path path, ChapterRemap remap) {
+        try {
+            if (!Files.exists(path)) {
+                return;
+            }
+            Map<String, Object> old = Json.asMap(Json.parse(
+                    new String(Files.readAllBytes(path), StandardCharsets.UTF_8)));
+            Map<String, Object> next = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : old.entrySet()) {
+                String key = remap.mapKey(entry.getKey());
+                if (key != null && !next.containsKey(key)) {
+                    next.put(key, entry.getValue());
+                }
+            }
+            Files.write(path, Json.stringify(next).getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {
+            // 迁移失败时保留原文件，下次打开书会再试
         }
     }
 

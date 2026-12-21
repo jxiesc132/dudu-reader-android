@@ -32,6 +32,7 @@ import com.dudu.reader.service.BookParser;
 import com.dudu.reader.service.BookService;
 import com.dudu.reader.service.Chapter;
 import com.dudu.reader.service.ChapterBuilder;
+import com.dudu.reader.service.ChapterResolver;
 import com.dudu.reader.service.TextDecoder;
 
 import java.io.File;
@@ -164,7 +165,7 @@ public class ShelfActivity extends AppCompatActivity {
 
     /** 关于页：版本号与第三方组件 */
     private void showAboutDialog() {
-        String version = "1.6";
+        String version = "1.6.1";
         try {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
             version = info.versionName;
@@ -259,8 +260,10 @@ public class ShelfActivity extends AppCompatActivity {
             book.mFileName = name;
             book.mFileSize = size;
             book.mTotalChars = imported.mText.length();
-            book.mChapterCount = imported.mChapterList.size();
             book.mTextPath = mBookService.saveBookText(book.mId, imported.mText);
+            List<Chapter> chapters = ChapterResolver.onImported(mBookService, book.mId,
+                    imported.mText, imported.mChapterList);
+            book.mChapterCount = chapters.size();
             if (dup != null) {
                 mBookService.updateBook(book.mId, book.toMap());
             } else {

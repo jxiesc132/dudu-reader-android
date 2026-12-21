@@ -41,6 +41,8 @@ public final class ChapterBuilder {
     private static final int FALLBACK_SLACK = 8;
     private static final int FIRST_HEADING_SNAP = 300;
     private static final int MIN_TITLE_LEN = 2;
+    /** 书首目录页所在章节的标题 */
+    public static final String FRONT_TOC_TITLE = "卷首目录";
 
     private static final Pattern RE_SITE_WATERMARK = Pattern.compile(
             "[（(\\[【][^）)\\]】]*(?:www\\.|\\.com|\\.net|\\.org|小说网|书屋|书吧|文学网|中文网|网)"
@@ -98,6 +100,26 @@ public final class ChapterBuilder {
             chapters = dedupeChapters(text, TextParser.parse(text));
         }
         return chapters;
+    }
+
+    /**
+     * 首章之前有书首目录页时，在最前面补一个「卷首目录」章，让目录链接落在可渲染的章节里。
+     *
+     * @param text     全文
+     * @param chapters 章节表，按 charStart 升序
+     * @return 阅读页用的章节表；首章前没有目录页时原样返回
+     */
+    public static List<Chapter> withFrontToc(String text, List<Chapter> chapters) {
+        if (chapters == null || chapters.isEmpty()) {
+            return chapters == null ? new ArrayList<>() : chapters;
+        }
+        if (!TocLinks.hasFrontToc(text, chapters)) {
+            return chapters;
+        }
+        List<Chapter> out = new ArrayList<>(chapters.size() + 1);
+        out.add(new Chapter(FRONT_TOC_TITLE, 0, chapters.get(0).mCharStart));
+        out.addAll(chapters);
+        return out;
     }
 
     /**

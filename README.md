@@ -2,9 +2,22 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.6 正式版，2026-12-21）
+## 当前状态（v1.6.1 正式版，2026-12-21）
 
-`bash tools/check.sh` 全绿（10 套 / 2581 条断言，失败 0）。v1.6 改动见下方「v1.6 变更」；真机安装验证待设备重新连接后补做。
+`bash tools/check.sh` 全绿（10 套 / 2599 条断言，失败 0）。v1.6.1 改动见下方「v1.6.1 变更」；真机（HONOR 300 Pro，Android 17）已安装复验通过。
+
+### v1.6.1 变更（2026-12-21）
+
+- **修订错别字保存后正文不变**（v1.6 真机 bug）：`ReaderActivity.applyTypoFix` 清掉 `mTypoCache` 后没刷新 `mChapterText`，`repaginate` 仍拿旧文本重排 → 补 `mChapterText = chapterTextOf(mChapterIndex);` 再重排；保存后立即变字，恢复原字同样即时生效
+- **书内目录页链接在真机不可见**（v1.6 真机 bug）：书首目录页被 `TextParser` 当正文前言，落在首章 `[0, first)` 之外，`applyTocLinks` 的可见性判定永不成立（真机 `tts.log` 无 `tocLinks count=` 行）
+  - 新增 **卷首目录前置章**：`ChapterBuilder.withFrontToc(text, chapters)` 在首章前有目录页（`TocLinks.hasFrontToc`）时最前面补一章「卷首目录」（`FRONT_TOC_TITLE`），链接落在可渲染的章里；该章不做标题放大（`ReaderActivity.layoutChapter` 的 `isTitleFirst`）
+  - 新增 **章节表落盘**：`BookService.saveChapters / readChapters` 写 `chapters_<id>.json`（`{"t","s","e"}` 数组），`removeBook` 同步删；`ChapterResolver.forReader` 老书无文件时 `TextParser.parse` + `ChapterBuilder.buildForReader(text, null)` 再 `withFrontToc`，章节表变化时落盘并回写 `chapterCount`
+  - 新增 **章节表迁移**：`ChapterRemap.of(old, new)` 按全文字符偏移二分定位（`map(chapterIndex, charOffset)` → `{newIndex, newOffset}`，`mapKey("章:偏移")` → `"新章:新偏移"`）；`BookService.remapPositions` 迁移进度与 `manual_<id>.json` / `typo_<id>.json` 键，`BookmarkService.remap` 迁移书签并去重，旧数据不丢
+  - 目录按章号直达跳过卷首目录（`ChapterPager.mFirstNo`，范围文案仍显示实际章数）
+  - `TocLinks.build` 用 `validChapters` + `Index`，`hasFrontToc` / `collectHits(src, index, limit)` 支持只扫首章前区间；`applyTocLinks` 的 `tocLinks count=` 日志移到空判断之前，空表也打
+- 新增自检：`ServiceCheck` 加 18 条（`checkChapterTable`：章节表写入/读回/删书清理、合成书首章前有目录行、补卷首目录章、卷首目录链接全可见且不指回自身、已有不重复前置、无目录书不加前置章、`ChapterRemap` 5 条换算、迁移后进度/手动注音/错别字/书签位置）；书架与解析套 118 → 136，全量 2581 → 2599
+- 真机复验（HONOR 300 Pro `AB8DUT4B20000347`）：《终宋》`loadBook chapters=1371`、`tocLinks count=593`（v1.6 无此行），卷首目录页（109/110）渲染「第1343章 ›」「天下白 ›」可点并跳到第1343章 天下白（1/95 · 96.6%）；长按「第」→ 修订错别字 → 保存 → 正文首字立即变 `a`、Toast「已修订：第 → a」，再选恢复原字变回「第」、Toast「已恢复原字：a」；关于页显示「版本 1.6.1」；书架《终宋》章数回写 1371
+- 版本：`versionCode 8` / `versionName 1.6.1`
 
 ### v1.6 变更（2026-12-21）
 
@@ -103,11 +116,11 @@
 
 ```bash
 bash tools/build-apk.sh      # 调试包
-bash tools/build-release.sh  # 正式签名包（v1.6）
+bash tools/build-release.sh  # 正式签名包（v1.6.1）
 ```
 
 调试包产物：`app/build/outputs/apk/debug/app-debug.apk`（约 89 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
-正式包产物：`build/dudu-reader-release.apk`（约 41 MB，`versionCode 7` / `versionName 1.6`；只含 arm64-v8a，release 走 R8）。
+正式包产物：`build/dudu-reader-release.apk`（42,592,741 B，`versionCode 8` / `versionName 1.6.1`，md5 `11c59bed03dcbe5073ce6dcd626a7c2b`；只含 arm64-v8a，release 走 R8）。
 正式签名：`D:/workbuddy/dudu-release/dudu-release.jks`（RSA 4096，有效期 30 年，不入库），
 密码在仓库根 `keystore.properties`（已被 `.gitignore` 忽略）；`dudu-lineage.bin` 记录「调试签名 → 发布签名」轮换，
 Android 13+ 用发布签名、Android 7~12 沿用调试签名，所以已装的调试版可直接覆盖升级（保留数据）。
@@ -125,7 +138,7 @@ bash tools/check.sh
 | 注音差分（Java vs 小程序 JS） | 120 |
 | 排版差分 | 711 |
 | 渲染合成 | 200 |
-| 书架与解析 | 118 |
+| 书架与解析 | 136 |
 | 书签与生字本 | 49 |
 | 多格式解析 | 23 |
 | MOBI 解析差分 | 42 |

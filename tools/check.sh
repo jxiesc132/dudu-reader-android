@@ -43,6 +43,8 @@ javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/service/Chapter.java \
   app/src/main/java/com/dudu/reader/service/ChapterBuilder.java \
   app/src/main/java/com/dudu/reader/service/ChapterFilter.java \
+  app/src/main/java/com/dudu/reader/service/ChapterRemap.java \
+  app/src/main/java/com/dudu/reader/service/ChapterResolver.java \
   app/src/main/java/com/dudu/reader/service/LayoutEngine.java \
   app/src/main/java/com/dudu/reader/service/MobiBytes.java \
   app/src/main/java/com/dudu/reader/service/MobiDecompress.java \

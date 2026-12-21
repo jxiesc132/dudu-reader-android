@@ -187,4 +187,44 @@ public class BookmarkService {
             // 残留文件不影响书架，下次删书会再尝试
         }
     }
+
+    /** 章节表变化后按迁移器换算书签位置，迁移后重合的书签只留一条 */
+    public void remap(String bookId, ChapterRemap remap) {
+        if (remap == null) {
+            return;
+        }
+        List<Bookmark> list = read(bookId);
+        if (list.isEmpty()) {
+            return;
+        }
+        List<Bookmark> next = new ArrayList<>();
+        boolean changed = false;
+        for (Bookmark bookmark : list) {
+            int[] pos = remap.map(bookmark.mChapterIndex, bookmark.mCharOffset);
+            if (pos == null) {
+                changed = true;
+                continue;
+            }
+            if (pos[0] != bookmark.mChapterIndex || pos[1] != bookmark.mCharOffset) {
+                bookmark.mChapterIndex = pos[0];
+                bookmark.mCharOffset = pos[1];
+                changed = true;
+            }
+            boolean isDup = false;
+            for (Bookmark kept : next) {
+                if (kept.isAt(bookmark.mChapterIndex, bookmark.mCharOffset)) {
+                    isDup = true;
+                    break;
+                }
+            }
+            if (isDup) {
+                changed = true;
+                continue;
+            }
+            next.add(bookmark);
+        }
+        if (changed) {
+            write(bookId, next);
+        }
+    }
 }

@@ -55,9 +55,10 @@ import com.dudu.reader.data.Theme;
 import com.dudu.reader.service.BookmarkService;
 import com.dudu.reader.service.BookService;
 import com.dudu.reader.service.Chapter;
+import com.dudu.reader.service.ChapterBuilder;
+import com.dudu.reader.service.ChapterResolver;
 import com.dudu.reader.service.LayoutEngine;
 import com.dudu.reader.service.RubyLine;
-import com.dudu.reader.service.TextParser;
 import com.dudu.reader.service.TocLinks;
 import com.dudu.reader.service.VocabService;
 import com.dudu.reader.tts.SpeechCursor;
@@ -923,7 +924,7 @@ public class ReaderActivity extends AppCompatActivity {
             long tStart = SystemClock.uptimeMillis();
             String text = mBookService.readBookText(mBook.mId);
             long tRead = SystemClock.uptimeMillis();
-            List<Chapter> chapters = TextParser.parse(text);
+            List<Chapter> chapters = ChapterResolver.forReader(mBookService, mBook.mId, text);
             long tParse = SystemClock.uptimeMillis();
             // 预热失败不能让线程静默退出，否则界面永远停在空白页
             try {
@@ -1119,7 +1120,9 @@ public class ReaderActivity extends AppCompatActivity {
     private ChapterLayout layoutChapter(int chapterIndex, String title, String text,
                                         LayoutEngine.Capacity cap, String bookId) {
         int titleParagraphs = LayoutEngine.titleBlockParagraphs(text, title);
-        List<LayoutEngine.Line> lines = LayoutEngine.wrapLines(text, cap, -1, false, true, titleParagraphs);
+        boolean isTitleFirst = !ChapterBuilder.FRONT_TOC_TITLE.equals(title);
+        List<LayoutEngine.Line> lines = LayoutEngine.wrapLines(text, cap, -1, false, isTitleFirst,
+                titleParagraphs);
         List<LayoutEngine.Page> pages = LayoutEngine.splitPages(text, cap, lines);
         Map<Integer, String> manual = mBookService.manualPinyinOf(bookId, chapterIndex);
         return new ChapterLayout(lines, pages, manual);
@@ -1258,10 +1261,10 @@ public class ReaderActivity extends AppCompatActivity {
     /** 后台识别出的书内目录页链接生效：当前章有链接就重画当前页 */
     private void applyTocLinks(List<TocLinks.Link> links) {
         mTocLinks = links == null ? new ArrayList<>() : links;
+        TtsLog.i(TAG, "tocLinks count=" + mTocLinks.size());
         if (mTocLinks.isEmpty() || mChapters.isEmpty() || mPages.isEmpty()) {
             return;
         }
-        TtsLog.i(TAG, "tocLinks count=" + mTocLinks.size());
         Chapter chapter = mChapters.get(mChapterIndex);
         for (TocLinks.Link link : mTocLinks) {
             if (link.mEnd > chapter.mCharStart && link.mStart < chapter.mCharEnd) {
@@ -1574,6 +1577,7 @@ public class ReaderActivity extends AppCompatActivity {
         }
         mBookService.setTypoFix(mBook.mId, mChapterIndex, charOffset, to);
         mTypoCache.remove(mChapterIndex);
+        mChapterText = chapterTextOf(mChapterIndex);
         repaginate(currentCharOffset());
         if (to.isEmpty()) {
             Toast.makeText(this, "已恢复原字：" + from, Toast.LENGTH_SHORT).show();

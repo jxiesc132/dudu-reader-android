@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.dudu.reader.R;
 import com.dudu.reader.data.Theme;
 import com.dudu.reader.service.Chapter;
+import com.dudu.reader.service.ChapterBuilder;
 import com.dudu.reader.service.ChapterFilter;
 
 import java.util.ArrayList;
@@ -51,6 +52,8 @@ public class ChapterPager {
     private final List<Chapter> mChapters;
     private final Host mHost;
     private final int mCurrentIndex;
+    /** 首章是否为卷首目录前置章，按章号直达时章号要跳过它 */
+    private final int mFirstNo;
     private final Map<Integer, Integer> mTitleNumbers = new HashMap<>();
     private final List<Integer> mFiltered = new ArrayList<>();
     private AlertDialog mDialog;
@@ -71,6 +74,8 @@ public class ChapterPager {
         mChapters = chapters;
         mCurrentIndex = currentIndex;
         mHost = host;
+        mFirstNo = !chapters.isEmpty()
+                && ChapterBuilder.FRONT_TOC_TITLE.equals(chapters.get(0).mTitle) ? 1 : 0;
         mPage = currentIndex / PAGE_SIZE;
         for (int i = 0; i < chapters.size(); i++) {
             Matcher matcher = TITLE_NO.matcher(chapters.get(i).mTitle);
@@ -216,7 +221,8 @@ public class ChapterPager {
             return;
         }
         if (chapterNo < 1) {
-            Toast.makeText(mActivity, "章号范围 1 ~ " + mChapters.size(), Toast.LENGTH_SHORT).show();
+            Toast.makeText(mActivity, "章号范围 1 ~ " + (mChapters.size() - mFirstNo),
+                    Toast.LENGTH_SHORT).show();
             return;
         }
         Integer index = mTitleNumbers.get(chapterNo);
@@ -224,11 +230,12 @@ public class ChapterPager {
             pick(index);
             return;
         }
-        if (chapterNo > mChapters.size()) {
-            Toast.makeText(mActivity, "章号范围 1 ~ " + mChapters.size(), Toast.LENGTH_SHORT).show();
+        if (chapterNo > mChapters.size() - mFirstNo) {
+            Toast.makeText(mActivity, "章号范围 1 ~ " + (mChapters.size() - mFirstNo),
+                    Toast.LENGTH_SHORT).show();
             return;
         }
-        pick(chapterNo - 1);
+        pick(chapterNo - 1 + mFirstNo);
     }
 
     private void pick(int chapterIndex) {

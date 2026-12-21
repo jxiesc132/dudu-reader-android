@@ -95,40 +95,13 @@ public final class TocLinks {
      */
     public static List<Link> build(String text, List<Chapter> chapters) {
         String src = text == null ? "" : text;
-        List<Chapter> list = new ArrayList<>();
-        if (chapters != null) {
-            for (Chapter chapter : chapters) {
-                if (chapter != null && chapter.mTitle != null && !chapter.mTitle.isEmpty()) {
-                    list.add(chapter);
-                }
-            }
-        }
+        List<Chapter> list = validChapters(chapters);
         List<Link> empty = new ArrayList<>();
         if (src.isEmpty() || list.size() < MIN_RUN || src.length() > MAX_TEXT_CHARS) {
             return empty;
         }
-        Map<String, List<Integer>> byKey = new HashMap<>();
-        String[] titleKey = new String[list.size()];
-        int[] starts = new int[list.size()];
-        for (int i = 0; i < list.size(); i++) {
-            starts[i] = list.get(i).mCharStart;
-            String key = normTocKey(list.get(i).mTitle);
-            titleKey[i] = key;
-            if (key.length() < 2) {
-                continue;
-            }
-            addKey(byKey, key, i);
-            if (key.length() >= 6) {
-                addKey(byKey, key.substring(0, 4), i);
-            }
-            if (key.length() >= 9) {
-                addKey(byKey, key.substring(0, 6), i);
-            }
-            if (key.length() >= 12) {
-                addKey(byKey, key.substring(0, 8), i);
-            }
-        }
-        List<Hit> hits = collectHits(src, byKey, starts, titleKey);
+        Index index = new Index(list);
+        List<Hit> hits = collectHits(src, index, src.length());
         if (hits.size() < MIN_RUN) {
             return empty;
         }
@@ -138,9 +111,74 @@ public final class TocLinks {
         }
         runs.sort((a, b) -> a.get(0).mRow.mLine - b.get(0).mRow.mLine);
         Map<Integer, Row> rowByLine = collectRunRows(src, runs);
-        List<Link> out = buildLinks(runs, rowByLine, byKey, starts);
+        List<Link> out = buildLinks(runs, rowByLine, index.mByKey, index.mStarts);
         out.sort((a, b) -> a.mStart != b.mStart ? a.mStart - b.mStart : a.mEnd - b.mEnd);
         return mergeLinks(out);
+    }
+
+    /**
+     * 首章之前是否有成片的目录行（书首目录页）。
+     *
+     * @param text     全书正文
+     * @param chapters 章节表，按 charStart 升序
+     * @return 首章之前有成片目录行返回 true
+     */
+    public static boolean hasFrontToc(String text, List<Chapter> chapters) {
+        String src = text == null ? "" : text;
+        List<Chapter> list = validChapters(chapters);
+        if (src.isEmpty() || list.size() < MIN_RUN || src.length() > MAX_TEXT_CHARS) {
+            return false;
+        }
+        int first = list.get(0).mCharStart;
+        if (first <= 0) {
+            return false;
+        }
+        Index index = new Index(list);
+        List<Hit> hits = collectHits(src, index, Math.min(first, src.length()));
+        return !splitRuns(hits).isEmpty();
+    }
+
+    /** 过滤出标题非空的章节 */
+    private static List<Chapter> validChapters(List<Chapter> chapters) {
+        List<Chapter> list = new ArrayList<>();
+        if (chapters != null) {
+            for (Chapter chapter : chapters) {
+                if (chapter != null && chapter.mTitle != null && !chapter.mTitle.isEmpty()) {
+                    list.add(chapter);
+                }
+            }
+        }
+        return list;
+    }
+
+    /** 章节标题索引：标题比对键 → 章下标列表 + 起点数组 */
+    private static final class Index {
+        private final Map<String, List<Integer>> mByKey = new HashMap<>();
+        private final String[] mTitleKey;
+        private final int[] mStarts;
+
+        Index(List<Chapter> list) {
+            mTitleKey = new String[list.size()];
+            mStarts = new int[list.size()];
+            for (int i = 0; i < list.size(); i++) {
+                mStarts[i] = list.get(i).mCharStart;
+                String key = normTocKey(list.get(i).mTitle);
+                mTitleKey[i] = key;
+                if (key.length() < 2) {
+                    continue;
+                }
+                addKey(mByKey, key, i);
+                if (key.length() >= 6) {
+                    addKey(mByKey, key.substring(0, 4), i);
+                }
+                if (key.length() >= 9) {
+                    addKey(mByKey, key.substring(0, 6), i);
+                }
+                if (key.length() >= 12) {
+                    addKey(mByKey, key.substring(0, 8), i);
+                }
+            }
+        }
     }
 
     private static void addKey(Map<String, List<Integer>> byKey, String key, int index) {
@@ -203,14 +241,16 @@ public final class TocLinks {
         return related && pos <= starts[i] + Math.max(8, tk.length() + 12);
     }
 
-    /** 第一遍：逐行找命中（单行条目或两行式目录） */
-    private static List<Hit> collectHits(String src, Map<String, List<Integer>> byKey,
-                                         int[] starts, String[] titleKey) {
+    /** 第一遍：逐行找命中（单行条目或两行式目录），最多扫到 limit */
+    private static List<Hit> collectHits(String src, Index index, int limit) {
+        int[] starts = index.mStarts;
+        String[] titleKey = index.mTitleKey;
         List<Hit> hits = new ArrayList<>();
         Row prev = null;
         int lineNo = 0;
         int p = 0;
-        while (p < src.length() && hits.size() < MAX_LINK_ROWS) {
+        int stop = Math.min(src.length(), limit);
+        while (p < stop && hits.size() < MAX_LINK_ROWS) {
             int q = src.indexOf('\n', p);
             if (q < 0) {
                 q = src.length();
@@ -225,12 +265,12 @@ public final class TocLinks {
                 continue;
             }
             Row row = new Row(lineStart, q, line, key, raw);
-            int idx = resolve(byKey, starts, key, row.mStart);
+            int idx = resolve(index.mByKey, starts, key, row.mStart);
             if (idx >= 0 && !isChapterHead(starts, titleKey, row.mStart, key)) {
                 hits.add(new Hit(row, idx));
             } else if (prev != null) {
                 String joined = prev.mKey + key;
-                int j = resolve(byKey, starts, joined, prev.mStart);
+                int j = resolve(index.mByKey, starts, joined, prev.mStart);
                 if (j >= 0 && !isChapterHead(starts, titleKey, prev.mStart, joined)) {
                     hits.add(new Hit(prev, j));
                     hits.add(new Hit(row, j));

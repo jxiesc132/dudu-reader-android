@@ -380,6 +380,7 @@ public class ServiceCheck {
 
         checkTocLinks(tmp);
         checkTypoFix(tmp);
+        checkChapterTable(tmp);
 
         System.out.println("===== 书架与解析 通过 " + pass + " / 失败 " + fail + " =====");
         if (fail > 0) {
@@ -535,5 +536,124 @@ public class ServiceCheck {
         svc.setTypoFix(bookId, 0, 4, "妆");
         svc.removeBook(bookId);
         ok("删书同时清错别字修订文件", !Files.exists(dir.resolve("typo_" + bookId + ".json")));
+    }
+
+    /** 章节表落盘、卷首目录前置章、章节表迁移 */
+    private static void checkChapterTable(Path tmp) throws Exception {
+        Path dir = tmp.resolve("chapters");
+        BookService svc = new BookService(dir.toString());
+        String bookId = "bk_chapters";
+        List<Chapter> saved = new ArrayList<>();
+        saved.add(new Chapter("第1章 起风", 100, 300));
+        saved.add(new Chapter("第2章 云涌", 300, 500));
+        svc.saveChapters(bookId, saved);
+        List<Chapter> back = svc.readChapters(bookId);
+        ok("章节表写入后读回一致", back.size() == 2 && back.get(0).mTitle.equals("第1章 起风")
+                && back.get(0).mCharStart == 100 && back.get(1).mCharEnd == 500,
+                String.valueOf(back.size()));
+        ok("没有章节表的书读回空表", svc.readChapters("bk_none").isEmpty());
+        svc.removeBook(bookId);
+        ok("删书同时清章节表文件", !Files.exists(dir.resolve("chapters_" + bookId + ".json")));
+
+        String tocBook = frontTocBook();
+        List<Chapter> tp = TextParser.parse(tocBook);
+        ok("合成书首章前有目录行", TocLinks.hasFrontToc(tocBook, tp));
+        List<Chapter> front = ChapterBuilder.withFrontToc(tocBook, tp);
+        ok("首章前有目录时补卷首目录章", front.size() == tp.size() + 1
+                && ChapterBuilder.FRONT_TOC_TITLE.equals(front.get(0).mTitle)
+                && front.get(0).mCharStart == 0
+                && front.get(0).mCharEnd == tp.get(0).mCharStart,
+                String.valueOf(front.size()));
+        List<TocLinks.Link> links = TocLinks.build(tocBook, front);
+        int visible = 0;
+        for (TocLinks.Link l : links) {
+            for (Chapter c : front) {
+                if (l.mEnd > c.mCharStart && l.mStart < c.mCharEnd) {
+                    visible++;
+                    break;
+                }
+            }
+        }
+        ok("卷首目录章的链接全部可见", !links.isEmpty() && visible == links.size(),
+                "links=" + links.size() + " vis=" + visible);
+        boolean isTargetOk = true;
+        for (TocLinks.Link l : links) {
+            isTargetOk &= l.mChapterIndex > 0 && l.mChapterIndex < front.size();
+        }
+        ok("卷首目录链接不指回卷首目录自身", isTargetOk);
+        ok("已有卷首目录章时不重复前置", ChapterBuilder.withFrontToc(tocBook, front).size() == front.size());
+        ok("没有书首目录的书不加前置章",
+                ChapterBuilder.withFrontToc("第1章 甲\n正文一。\n第2章 乙\n正文二。\n", tp) == tp);
+
+        List<Chapter> old = new ArrayList<>();
+        old.add(new Chapter("旧章一", 0, 100));
+        old.add(new Chapter("旧章二", 100, 200));
+        old.add(new Chapter("旧章三", 200, 300));
+        List<Chapter> next = new ArrayList<>();
+        next.add(new Chapter(ChapterBuilder.FRONT_TOC_TITLE, 0, 50));
+        next.add(new Chapter("新章一", 50, 150));
+        next.add(new Chapter("新章二", 150, 300));
+        ChapterRemap remap = ChapterRemap.of(old, next);
+        int[] pos = remap.map(1, 20);
+        ok("章节迁移：按全文字符偏移落到新章", pos != null && pos[0] == 1 && pos[1] == 70,
+                pos == null ? "null" : pos[0] + ":" + pos[1]);
+        int[] pos2 = remap.map(2, 100);
+        ok("章节迁移：末章偏移不越界", pos2 != null && pos2[0] == 2 && pos2[1] == 150,
+                pos2 == null ? "null" : pos2[0] + ":" + pos2[1]);
+        int[] pos0 = remap.map(0, 10);
+        ok("章节迁移：首章前半段落进新首章", pos0 != null && pos0[0] == 0 && pos0[1] == 10,
+                pos0 == null ? "null" : pos0[0] + ":" + pos0[1]);
+        ok("章节迁移：旧下标越界返回 null", remap.map(5, 0) == null);
+        ok("章节迁移：键换算", "2:150".equals(remap.mapKey("2:100"))
+                && "1:70".equals(remap.mapKey("1:20")) && remap.mapKey("坏键") == null);
+
+        BookService.Progress progress = new BookService.Progress();
+        progress.mChapterIndex = 1;
+        progress.mCharOffset = 20;
+        progress.mPercent = 30;
+        svc.saveProgress(bookId, progress);
+        svc.setManualPinyin(bookId, 2, 100, "yún");
+        svc.setTypoFix(bookId, 2, 100, "云");
+        svc.remapPositions(bookId, remap);
+        BookService.Progress moved = svc.getProgress(bookId);
+        ok("迁移后进度按新章表定位", moved.mChapterIndex == 1 && moved.mCharOffset == 70,
+                moved.mChapterIndex + ":" + moved.mCharOffset);
+        ok("迁移后手动注音键换到新章", "yún".equals(svc.manualPinyinOf(bookId, 2).get(150))
+                && svc.manualPinyinOf(bookId, 2).size() == 1);
+        ok("迁移后错别字修订键换到新章", "云".equals(svc.typoFixesOf(bookId, 2).get(150))
+                && svc.typoFixesOf(bookId, 2).size() == 1);
+
+        BookmarkService bookmarks = new BookmarkService(dir.toString());
+        bookmarks.add(bookId, 2, 100, 70, "旧章三", "摘录");
+        bookmarks.add(bookId, 1, 20, 40, "旧章二", "摘录二");
+        bookmarks.remap(bookId, remap);
+        List<BookmarkService.Bookmark> after = bookmarks.list(bookId);
+        boolean isMoved = after.size() == 2;
+        for (BookmarkService.Bookmark bm : after) {
+            isMoved &= (bm.mChapterIndex == 2 && bm.mCharOffset == 150)
+                    || (bm.mChapterIndex == 1 && bm.mCharOffset == 70);
+        }
+        ok("迁移后书签位置换到新章", isMoved, String.valueOf(after.size()));
+    }
+
+    /** 书首目录页的合成书：目录 8 条，正文 8 章，每章撑到两千多字 */
+    private static String frontTocBook() {
+        String[] titles = {"第1章 起风", "第2章 云涌", "第3章 雨落", "第4章 山高", "第5章 水长",
+                "第6章 石坚", "第7章 木秀", "第8章 林深"};
+        StringBuilder b = new StringBuilder("目录\n");
+        for (String title : titles) {
+            b.append(title).append('\n');
+        }
+        b.append('\n');
+        for (String title : titles) {
+            b.append(title).append('\n');
+            for (int k = 0; k < 60; k++) {
+                b.append("这是").append(title).append("的正文第").append(k)
+                        .append("段，用来把章节撑长，避免被当成目录行剔除。")
+                        .append("再多写几个字凑够每章两千字左右的距离。\n");
+            }
+            b.append('\n');
+        }
+        return b.toString();
     }
 }
