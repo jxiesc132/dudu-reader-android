@@ -149,6 +149,8 @@ bash tools/check.sh
 
 真实书籍差分不在默认流程里，手动跑：`node tools/diff-books.js "D:/workbuddy/小程序/测试书"`。
 
+使用说明 docx 由 HTML 排版基准重新导出（字体/字号/颜色/行距/边距/列表/表格全部取自 HTML 内联 CSS）：`python tools/make-manual-docx.py`（输入 `output/brief-compose/嘟嘟阅读使用说明.html`，输出仓库根 `嘟嘟阅读使用说明.docx`）。
+
 ## 目录结构
 
 ```
