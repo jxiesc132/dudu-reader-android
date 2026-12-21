@@ -18,6 +18,7 @@ import com.dudu.reader.data.FontService;
 import com.dudu.reader.data.ReaderSettings;
 import com.dudu.reader.data.Theme;
 import com.dudu.reader.service.VocabService;
+import com.dudu.reader.tts.SpeechPace;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 
@@ -42,6 +43,7 @@ public class SettingsSheet {
         void onFullscreenChanged();
         void onTopBarAutoHideChanged();
         void onBottomStatusChanged();
+        void onSpeechPaceChanged();
     }
 
     private static final int CHIP_RADIUS_DP = 18;
@@ -82,6 +84,7 @@ public class SettingsSheet {
     private TextView mPyTitle;
     private TextView mThemeTitle;
     private TextView mTurnTitle;
+    private TextView mSpeechTitle;
     private TextView mGestureHint;
     private TextView mHint;
     private View mDivider1;
@@ -95,6 +98,7 @@ public class SettingsSheet {
     private LinearLayout mFontPresetRow;
     private LinearLayout mTurnRow;
     private LinearLayout mGestureRow;
+    private LinearLayout mSpeechRow;
     private Theme.Palette mPalette;
     private final Handler mStepHandler = new Handler(Looper.getMainLooper());
     private Runnable mStepRepeat;
@@ -182,6 +186,7 @@ public class SettingsSheet {
         buildAnimRow();
         buildTurnRow();
         buildGestureRow();
+        buildSpeechRow();
         buildPyRow();
         buildThemeRow();
     }
@@ -204,6 +209,8 @@ public class SettingsSheet {
         mAnimRow = root.findViewById(R.id.animRow);
         mTurnTitle = root.findViewById(R.id.turnTitle);
         mTurnRow = root.findViewById(R.id.turnRow);
+        mSpeechTitle = root.findViewById(R.id.speechTitle);
+        mSpeechRow = root.findViewById(R.id.speechRow);
         mGestureRow = root.findViewById(R.id.gestureRow);
         mGestureHint = root.findViewById(R.id.gestureHint);
         mPyTitle = root.findViewById(R.id.pyTitle);
@@ -523,6 +530,58 @@ public class SettingsSheet {
         return row;
     }
 
+    /** 朗读：语速档 + 停顿档，各一行 chip */
+    private void buildSpeechRow() {
+        mSpeechRow.removeAllViews();
+        mSpeechTitle.setTextColor(mPalette.mSub);
+        float speed = mSettings.getSpeechSpeed();
+        LinearLayout row = addSpeechRow();
+        addSpeechLabel(row, "语速");
+        for (int i = 0; i < SpeechPace.SPEED_VALUES.length; i++) {
+            float value = SpeechPace.SPEED_VALUES[i];
+            TextView chip = addChip(row, v -> {
+                mSettings.setSpeechSpeed(value);
+                mHost.onSpeechPaceChanged();
+                refresh();
+            });
+            chip.setText(SpeechPace.SPEED_NAMES[i]);
+            styleChip(chip, Math.abs(value - speed) < 0.001f);
+        }
+        float pause = mSettings.getSpeechPause();
+        row = addSpeechRow();
+        addSpeechLabel(row, "停顿");
+        for (int i = 0; i < SpeechPace.PAUSE_VALUES.length; i++) {
+            float value = SpeechPace.PAUSE_VALUES[i];
+            TextView chip = addChip(row, v -> {
+                mSettings.setSpeechPause(value);
+                mHost.onSpeechPaceChanged();
+                refresh();
+            });
+            chip.setText(SpeechPace.PAUSE_NAMES[i]);
+            styleChip(chip, Math.abs(value - pause) < 0.001f);
+        }
+    }
+
+    /** 朗读区新建一行横向 chip 容器 */
+    private LinearLayout addSpeechRow() {
+        LinearLayout row = new LinearLayout(mActivity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        mSpeechRow.addView(row);
+        return row;
+    }
+
+    /** 朗读区行首的小标签 */
+    private void addSpeechLabel(LinearLayout row, String text) {
+        TextView label = new TextView(mActivity);
+        label.setText(text);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        label.setTextColor(mPalette.mSub);
+        label.setPadding(0, dp(7), dp(8), dp(7));
+        row.addView(label);
+    }
+
     private void buildPyRow() {
         mPyRow.removeAllViews();
         for (int i = 0; i < Theme.PY_LEVELS.length; i++) {
@@ -610,6 +669,7 @@ public class SettingsSheet {
         mLineValue.setTextColor(mPalette.mSub);
         mAnimTitle.setTextColor(mPalette.mSub);
         mTurnTitle.setTextColor(mPalette.mSub);
+        mSpeechTitle.setTextColor(mPalette.mSub);
         mGestureHint.setTextColor(mPalette.mSub);
         mPyTitle.setTextColor(mPalette.mSub);
         mThemeTitle.setTextColor(mPalette.mSub);

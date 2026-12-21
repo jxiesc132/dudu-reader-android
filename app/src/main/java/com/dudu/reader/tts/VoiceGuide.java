@@ -9,8 +9,8 @@ package com.dudu.reader.tts;
  */
 public final class VoiceGuide {
 
-    /** 引导语：16 字，正常语速约 3 秒念完，落在 2~12 秒的可用区间内 */
-    public static final String TEXT = "今天天气很好，我读一段书给你听。";
+    /** 引导语：21 字，带叙事语气，正常语速约 3.5~4 秒念完，落在 2~12 秒的可用区间内 */
+    public static final String TEXT = "那天下午，阳光很好，他慢慢翻开了那本旧书。";
 
     private VoiceGuide() {
     }

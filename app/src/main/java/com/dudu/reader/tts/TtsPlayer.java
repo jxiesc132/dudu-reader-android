@@ -26,10 +26,6 @@ public class TtsPlayer {
     private static final int BUFFER_FACTOR = 4;
     /** 单次写入的采样数，太小会频繁进内核，太大首字延迟高 */
     private static final int WRITE_CHUNK = 4096;
-    /** 句间停顿毫秒数，逐句合成时句末没有自然停顿，靠这里补出来 */
-    private static final int SENTENCE_GAP_MS = 260;
-    /** 段末停顿毫秒数，段落之间比句间停得久一点 */
-    private static final int PARAGRAPH_GAP_MS = 520;
     /** 停止时等待播放线程退出的上限，超时说明还卡在 AudioTrack 写入里 */
     private static final int STOP_JOIN_MS = 800;
     /** 最多提前合成几句，队列满了合成线程就等播放线程取走 */
@@ -146,10 +142,17 @@ public class TtsPlayer {
     private volatile boolean mIsPaused;
     /** 仅用于暂停与继续，生命周期由播放线程管理 */
     private volatile AudioTrack mTrack;
+    /** 停顿倍率，播放线程每句取一次 */
+    private volatile float mPauseScale = SpeechPace.DEFAULT_PAUSE;
 
     public TtsPlayer(LocalTts tts, SpeechAnnotator annotator) {
         mTts = tts;
         mAnnotator = annotator;
+    }
+
+    /** 设置停顿倍率，见 {@link SpeechPace#PAUSE_VALUES} */
+    public void setPauseScale(float pauseScale) {
+        mPauseScale = pauseScale > 0 ? pauseScale : SpeechPace.DEFAULT_PAUSE;
     }
 
     /** 是否正在朗读 */
@@ -306,8 +309,9 @@ public class TtsPlayer {
                 listener.onSentenceAt(chunk.mChapterIndex, chunk.mChapterOffset,
                         chunk.mChapterOffset + chunk.mSentence.mText.length(), durationMs, leadMs);
                 writtenFrames += writeSamples(track, chunk.mSamples, pipe);
-                // 逐句合成时句末没有停顿，靠静音补出来；段末停得更久
-                int gap = chunk.mSentence.mIsParagraphEnd ? PARAGRAPH_GAP_MS : SENTENCE_GAP_MS;
+                // 逐句合成时句末没有停顿，按句尾标点与停顿倍率补静音
+                int gap = SpeechPace.gapMs(chunk.mSentence.mText,
+                        chunk.mSentence.mIsParagraphEnd, mPauseScale);
                 writtenFrames += writeSilence(track, gap, pipe);
             }
             if (!pipe.isCancelled()) {

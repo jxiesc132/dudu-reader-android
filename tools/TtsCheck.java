@@ -8,6 +8,7 @@ import com.dudu.reader.tts.PinyinPhones;
 import com.dudu.reader.tts.SpeechAnnotator;
 import com.dudu.reader.tts.SpeechCursor;
 import com.dudu.reader.tts.SpeechNormalizer;
+import com.dudu.reader.tts.SpeechPace;
 import com.dudu.reader.tts.TextSplitter;
 import com.dudu.reader.tts.VoiceGuide;
 import com.dudu.reader.tts.VoiceTrim;
@@ -46,6 +47,7 @@ public class TtsCheck {
     public static void main(String[] args) throws Exception {
         checkPhones();
         checkSplit();
+        checkPace();
         checkNormalize();
         checkTrim();
         checkPageTurnPlan();
@@ -111,7 +113,7 @@ public class TtsCheck {
         List<String> longSplit = TextSplitter.split(buf.toString());
         boolean isAllShort = true;
         for (String s : longSplit) {
-            if (s.length() > 60) {
+            if (s.length() > 80) {
                 isAllShort = false;
             }
         }
@@ -172,11 +174,74 @@ public class TtsCheck {
         List<String> tailSplit = TextSplitter.split(tail.toString());
         boolean isTailLongOk = true;
         for (String s : tailSplit) {
-            if (s.length() > 60 || s.length() < 8) {
+            if (s.length() > 80 || s.length() < 8) {
                 isTailLongOk = false;
             }
         }
         ok("超长句不留碎句", tailSplit.size() > 1 && isTailLongOk, tailSplit.toString());
+
+        // 放宽上限后，80 字以内（含 80）的句子不再被切
+        StringBuilder mid = new StringBuilder();
+        for (int i = 0; i < 5; i++) {
+            mid.append("这是一段用来测试断句上限的文字，");
+        }
+        List<String> midSplit = TextSplitter.split(mid.toString());
+        ok("80 字内不切", midSplit.size() == 1 && midSplit.get(0).length() == 80,
+                midSplit.toString());
+    }
+
+    /** 语速与停顿档位：按句尾标点分档，再乘停顿倍率 */
+    private static void checkPace() {
+        ok("逗号后停顿短于句号", SpeechPace.gapMs("他走了，", false, 1.0f)
+                        < SpeechPace.gapMs("他走了。", false, 1.0f),
+                SpeechPace.gapMs("他走了，", false, 1.0f) + " / "
+                        + SpeechPace.gapMs("他走了。", false, 1.0f));
+        ok("句号后停顿短于段末", SpeechPace.gapMs("他走了。", false, 1.0f)
+                        < SpeechPace.gapMs("他走了。", true, 1.0f),
+                SpeechPace.gapMs("他走了。", false, 1.0f) + " / "
+                        + SpeechPace.gapMs("他走了。", true, 1.0f));
+        eq("句号标准停顿", "260", String.valueOf(SpeechPace.gapMs("他走了。", false, 1.0f)));
+        eq("段末标准停顿", "520", String.valueOf(SpeechPace.gapMs("他走了。", true, 1.0f)));
+        eq("逗号标准停顿", "130", String.valueOf(SpeechPace.gapMs("他走了，", false, 1.0f)));
+        eq("右引号不影响句号判定", "260",
+                String.valueOf(SpeechPace.gapMs("他说：“走吧。”", false, 1.0f)));
+        eq("段末右引号同样加长", "520",
+                String.valueOf(SpeechPace.gapMs("他说：“走吧。”", true, 1.0f)));
+        eq("逗号右引号按逗号算", "130",
+                String.valueOf(SpeechPace.gapMs("他说“走吧”，", false, 1.0f)));
+        eq("硬切无标点按逗号算", "130", String.valueOf(SpeechPace.gapMs("他走", false, 1.0f)));
+        ok("停顿倍率 0.6 缩短", SpeechPace.gapMs("他走了。", false, 0.6f)
+                        < SpeechPace.gapMs("他走了。", false, 1.0f),
+                String.valueOf(SpeechPace.gapMs("他走了。", false, 0.6f)));
+        ok("停顿倍率 1.8 加长", SpeechPace.gapMs("他走了。", false, 1.8f)
+                        > SpeechPace.gapMs("他走了。", false, 1.0f),
+                String.valueOf(SpeechPace.gapMs("他走了。", false, 1.8f)));
+        ok("停顿不低于下限", SpeechPace.gapMs("他走了，", false, 0.01f) >= 40,
+                String.valueOf(SpeechPace.gapMs("他走了，", false, 0.01f)));
+        ok("停顿随倍率落在范围",
+                SpeechPace.gapMs("他走了。", true, 0.6f) == 312
+                        && SpeechPace.gapMs("他走了。", true, 1.8f) == 936,
+                SpeechPace.gapMs("他走了。", true, 0.6f) + " / "
+                        + SpeechPace.gapMs("他走了。", true, 1.8f));
+        ok("silence_scale 随停顿放大",
+                SpeechPace.silenceScaleOf(0.6f) < SpeechPace.silenceScaleOf(1.0f)
+                        && SpeechPace.silenceScaleOf(1.8f) > SpeechPace.silenceScaleOf(1.0f),
+                SpeechPace.silenceScaleOf(0.6f) + " / " + SpeechPace.silenceScaleOf(1.0f)
+                        + " / " + SpeechPace.silenceScaleOf(1.8f));
+        ok("silence_scale 在模型允许区间",
+                SpeechPace.silenceScaleOf(0.6f) >= 0.01f
+                        && SpeechPace.silenceScaleOf(1.8f) <= 10.0f,
+                String.valueOf(SpeechPace.silenceScaleOf(1.8f)));
+        eq("默认语速档是 1.0", "1.0", String.valueOf(SpeechPace.DEFAULT_SPEED));
+        ok("语速档升序", SpeechPace.SPEED_VALUES[0] < SpeechPace.SPEED_VALUES[1]
+                        && SpeechPace.SPEED_VALUES[1] < SpeechPace.SPEED_VALUES[2],
+                java.util.Arrays.toString(SpeechPace.SPEED_VALUES));
+        ok("停顿档升序", SpeechPace.PAUSE_VALUES[0] < SpeechPace.PAUSE_VALUES[1]
+                        && SpeechPace.PAUSE_VALUES[1] < SpeechPace.PAUSE_VALUES[2],
+                java.util.Arrays.toString(SpeechPace.PAUSE_VALUES));
+        ok("档位名称与取值等长",
+                SpeechPace.SPEED_NAMES.length == SpeechPace.SPEED_VALUES.length
+                        && SpeechPace.PAUSE_NAMES.length == SpeechPace.PAUSE_VALUES.length, "");
     }
 
     /** 数字与字母的读法转换 */

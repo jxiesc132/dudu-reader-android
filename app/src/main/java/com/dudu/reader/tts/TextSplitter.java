@@ -15,15 +15,15 @@ import java.util.List;
 public final class TextSplitter {
 
     /** 单句最大字数，超过就按逗号再切 */
-    private static final int MAX_CHARS = 60;
+    private static final int MAX_CHARS = 80;
     /** 单句最小字数，不足就与相邻句合并 */
     private static final int MIN_CHARS = 8;
     /** 句末标点，命中即断句 */
-    private static final String END_PUNCT = "。！？!?…";
+    static final String END_PUNCT = "。！？!?…";
     /** 次级标点，超长句在此处再切；分号只算停顿，单独断句会把一句话切碎 */
     private static final String SOFT_PUNCT = "，,、：:—；;";
     /** 句末标点后紧跟的收尾符号，并回前一句 */
-    private static final String CLOSERS = "”’」』）)》】\"'";
+    static final String CLOSERS = "”’」』）)》】\"'";
 
     /** 一个待合成片段：原文 + 在原文中的起始下标 + 是否段落收尾 */
     public static final class Sentence {

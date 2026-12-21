@@ -196,6 +196,22 @@
             android:layout_marginTop="4dp"
             android:textSize="12sp" />
 
+        <!-- 朗读：语速档 / 停顿档 -->
+        <TextView
+            android:id="@+id/speechTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="朗读"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:id="@+id/speechRow"
+            android:orientation="vertical"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp" />
+
         <View
             android:id="@+id/divider2"
             android:layout_width="match_parent"

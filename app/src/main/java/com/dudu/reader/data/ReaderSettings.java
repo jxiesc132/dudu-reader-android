@@ -34,6 +34,8 @@ public class ReaderSettings {
     private static final String KEY_SWIPE_REVERSE = "swipeReverse";
     private static final String KEY_PRECISE = "precise";
     private static final String KEY_AUTO_VOCAB = "autoVocab";
+    private static final String KEY_SPEECH_SPEED = "speechSpeed";
+    private static final String KEY_SPEECH_PAUSE = "speechPause";
     private static final int DEFAULT_FONT_SIZE = 40;
     private static final int DEFAULT_PY_LEVEL = 3;
     private static final float DEFAULT_LINE_HEIGHT = 2.0f;
@@ -58,6 +60,8 @@ public class ReaderSettings {
     private boolean mIsSwipeReverse = false;
     private boolean mIsPrecise = false;
     private boolean mIsAutoVocab = true;
+    private float mSpeechSpeed = 1.0f;
+    private float mSpeechPause = 1.0f;
 
     public ReaderSettings(Context context) {
         mPrefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -83,6 +87,8 @@ public class ReaderSettings {
         mIsSwipeReverse = mPrefs.getBoolean(KEY_SWIPE_REVERSE, false);
         mIsPrecise = mPrefs.getBoolean(KEY_PRECISE, false);
         mIsAutoVocab = mPrefs.getBoolean(KEY_AUTO_VOCAB, true);
+        mSpeechSpeed = mPrefs.getFloat(KEY_SPEECH_SPEED, 1.0f);
+        mSpeechPause = mPrefs.getFloat(KEY_SPEECH_PAUSE, 1.0f);
     }
 
     public int getFontSize() {
@@ -269,6 +275,26 @@ public class ReaderSettings {
     public void setAutoVocab(boolean isAutoVocab) {
         mIsAutoVocab = isAutoVocab;
         mPrefs.edit().putBoolean(KEY_AUTO_VOCAB, isAutoVocab).apply();
+    }
+
+    /** 朗读语速倍率，1.0 为原速 */
+    public float getSpeechSpeed() {
+        return mSpeechSpeed;
+    }
+
+    public void setSpeechSpeed(float speechSpeed) {
+        mSpeechSpeed = speechSpeed;
+        mPrefs.edit().putFloat(KEY_SPEECH_SPEED, speechSpeed).apply();
+    }
+
+    /** 朗读停顿倍率，1.0 为标准 */
+    public float getSpeechPause() {
+        return mSpeechPause;
+    }
+
+    public void setSpeechPause(float speechPause) {
+        mSpeechPause = speechPause;
+        mPrefs.edit().putFloat(KEY_SPEECH_PAUSE, speechPause).apply();
     }
 
     /**

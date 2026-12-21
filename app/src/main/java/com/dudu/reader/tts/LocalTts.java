@@ -48,6 +48,9 @@ public class LocalTts {
     private static final int MIN_WORDS = 100000;
     /** 参考音最短时长，裁掉首尾静音后短于此长度就拒绝，模型对短参考音克隆不稳定 */
     private static final float MIN_TRIMMED_SECONDS = 1.5f;
+    /** 语速倍率下限与上限 */
+    private static final float MIN_SPEED = 0.5f;
+    private static final float MAX_SPEED = 2.0f;
 
     private final File mModelDir;
     private OfflineTts mTts;
@@ -55,6 +58,10 @@ public class LocalTts {
     private int mRefRate;
     private String mRefText = "";
     private String[] mRefTokens = new String[0];
+    /** 合成语速，1.0 为原速 */
+    private volatile float mSpeed = SpeechPace.DEFAULT_SPEED;
+    /** 模型内部停顿的压缩比例 */
+    private volatile float mSilenceScale = SpeechPace.silenceScaleOf(SpeechPace.DEFAULT_PAUSE);
 
     public LocalTts(File modelDir) {
         mModelDir = modelDir;
@@ -140,6 +147,18 @@ public class LocalTts {
     }
 
     /**
+     * 设置语速与停顿档。
+     *
+     * @param speed      语速倍率，1.0 为原速
+     * @param pauseScale 停顿倍率，见 {@link SpeechPace#PAUSE_VALUES}
+     */
+    public void setPace(float speed, float pauseScale) {
+        float safeSpeed = speed > 0 ? speed : SpeechPace.DEFAULT_SPEED;
+        mSpeed = Math.max(MIN_SPEED, Math.min(MAX_SPEED, safeSpeed));
+        mSilenceScale = SpeechPace.silenceScaleOf(pauseScale);
+    }
+
+    /**
      * 合成一句话。
      *
      * @param tokens 待朗读文本的音素序列
@@ -157,7 +176,7 @@ public class LocalTts {
         all[0] = mRefTokens;
         all[1] = toHalfWidthPunct(tokens);
         GenerationConfig config = new GenerationConfig(
-                0.2f, 1.0f, 0,
+                mSilenceScale, mSpeed, 0,
                 mRefSamples, mRefRate, mRefText,
                 DEFAULT_STEPS, extra, null, all);
         GeneratedAudio audio = mTts.generateWithConfig(mRefText, config);

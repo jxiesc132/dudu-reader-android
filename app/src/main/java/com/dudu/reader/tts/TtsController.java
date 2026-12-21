@@ -67,7 +67,7 @@ public class TtsController {
     private final PrepareGate mGate = new PrepareGate();
     /** 切后台后的延迟回收，超时未撤销才真正释放模型 */
     private final IdleReleaseTimer mIdleTimer;
-    private LocalTts mTts;
+    private volatile LocalTts mTts;
     private TtsPlayer mPlayer;
     private TtsDownloader mDownloader;
     /** 已请求停止，准备线程落地后不再开播 */
@@ -76,6 +76,10 @@ public class TtsController {
     private volatile boolean mIsReleased;
     /** 每次 speak 递增，用来丢弃过期的准备结果 */
     private volatile int mSpeakToken;
+    /** 朗读语速倍率 */
+    private volatile float mSpeed = SpeechPace.DEFAULT_SPEED;
+    /** 朗读停顿倍率 */
+    private volatile float mPauseScale = SpeechPace.DEFAULT_PAUSE;
 
     public TtsController(Context context, PinyinData pinyinData) {
         mContext = context.getApplicationContext();
@@ -123,6 +127,25 @@ public class TtsController {
     /** 是否正在朗读 */
     public boolean isPlaying() {
         return mPlayer != null && mPlayer.isPlaying();
+    }
+
+    /**
+     * 设置语速与停顿档，下一次朗读生效；正在播时对下一句生效。
+     *
+     * @param speed      语速倍率，1.0 为原速
+     * @param pauseScale 停顿倍率，见 {@link SpeechPace#PAUSE_VALUES}
+     */
+    public void setPace(float speed, float pauseScale) {
+        mSpeed = speed > 0 ? speed : SpeechPace.DEFAULT_SPEED;
+        mPauseScale = pauseScale > 0 ? pauseScale : SpeechPace.DEFAULT_PAUSE;
+        LocalTts tts = mTts;
+        if (tts != null) {
+            tts.setPace(mSpeed, mPauseScale);
+        }
+        TtsPlayer player = mPlayer;
+        if (player != null) {
+            player.setPauseScale(mPauseScale);
+        }
     }
 
     /** 当前是否正在下载或装载 */
@@ -384,6 +407,7 @@ public class TtsController {
         if (mPlayer == null) {
             mPlayer = new TtsPlayer(tts, mAnnotator);
         }
+        mPlayer.setPauseScale(mPauseScale);
         mPlayer.play(cursor, new TtsPlayer.Listener() {
             @Override
             public void onSentence(int index, int total, String sentence) {
@@ -423,6 +447,7 @@ public class TtsController {
             }
             LocalTts tts = new LocalTts(mModelDir);
             tts.load();
+            tts.setPace(mSpeed, mPauseScale);
             if (mIsReleased) {
                 tts.release();
                 return null;

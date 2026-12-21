@@ -283,6 +283,7 @@ public class ReaderActivity extends AppCompatActivity {
         mPinyinData = new PinyinData(new AssetsDataLoader(getAssets()));
         mEngine = new PinyinEngine(mPinyinData);
         mTts = new TtsController(this, mPinyinData);
+        mTts.setPace(mSettings.getSpeechSpeed(), mSettings.getSpeechPause());
         long tTts = SystemClock.uptimeMillis();
         TtsLog.i(TAG, "onCreate book=" + (tBook - openAt) + "ms theme=" + (tTheme - tBook)
                 + "ms tts=" + (tTts - tTheme) + "ms");
@@ -346,6 +347,11 @@ public class ReaderActivity extends AppCompatActivity {
             @Override
             public void onBottomStatusChanged() {
                 syncBottomStatus();
+            }
+
+            @Override
+            public void onSpeechPaceChanged() {
+                mTts.setPace(mSettings.getSpeechSpeed(), mSettings.getSpeechPause());
             }
         });
 

@@ -67,6 +67,7 @@ javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/tts/SpeechAnnotator.java \
   app/src/main/java/com/dudu/reader/tts/SpeechCursor.java \
   app/src/main/java/com/dudu/reader/tts/SpeechNormalizer.java \
+  app/src/main/java/com/dudu/reader/tts/SpeechPace.java \
   app/src/main/java/com/dudu/reader/tts/TextSplitter.java \
   app/src/main/java/com/dudu/reader/tts/VoiceGuide.java \
   app/src/main/java/com/dudu/reader/tts/VoiceTrim.java \

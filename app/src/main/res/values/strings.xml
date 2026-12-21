@@ -15,7 +15,7 @@
     <string name="voice">音色</string>
     <string name="voice_empty">还没录过音色，先录一段自己的声音，之后朗读就用它</string>
     <string name="voice_record">录音色</string>
-    <string name="voice_record_hint">请朗读下面这句话，读得自然一点，环境尽量安静</string>
+    <string name="voice_record_hint">用你平时朗读的语气念下面这句话，声音自然，环境尽量安静</string>
     <string name="voice_recording">正在录音…</string>
     <string name="voice_stop">停止录音</string>
     <string name="voice_too_short">录得太短了，至少要说满两秒</string>
