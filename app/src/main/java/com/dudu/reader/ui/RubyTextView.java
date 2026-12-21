@@ -26,12 +26,15 @@ public class RubyTextView extends View {
     private static final int COLOR_TEXT = 0xFF2B2B2B;
     private static final int COLOR_PINYIN = 0xFF5B7A6B;
     private static final int COLOR_MULTI = 0xFF8A6A3B;
+    private static final int COLOR_LINK = 0xFF8A5A2B;
     private static final float PY_GAP_RATIO = 0.06f;
     private static final float MULTI_LINE_OFFSET = 2f;
+    private static final String LINK_ARROW = " ›";
 
     private final Paint mCharPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mPyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mMultiPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mLinkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint.FontMetrics mCharMetrics = new Paint.FontMetrics();
     private final Paint.FontMetrics mPyMetrics = new Paint.FontMetrics();
     private final TurnLayer mTurn = new TurnLayer();
@@ -58,10 +61,19 @@ public class RubyTextView extends View {
         mCharPaint.setTextAlign(Paint.Align.CENTER);
         mPyPaint.setTextAlign(Paint.Align.CENTER);
         mMultiPaint.setTextAlign(Paint.Align.CENTER);
+        mLinkPaint.setTextAlign(Paint.Align.LEFT);
         mCharPaint.setColor(COLOR_TEXT);
         mPyPaint.setColor(COLOR_PINYIN);
         mMultiPaint.setColor(COLOR_MULTI);
         mMultiPaint.setStrokeWidth(1.2f);
+        mLinkPaint.setColor(COLOR_LINK);
+        mLinkPaint.setStrokeWidth(1.2f);
+    }
+
+    /** 设置书内目录页链接行的颜色 */
+    public void setLinkColor(int color) {
+        mLinkPaint.setColor(color);
+        invalidate();
     }
 
     /** 设置正文颜色 */
@@ -192,6 +204,10 @@ public class RubyTextView extends View {
 
     private void drawLine(Canvas canvas, RubyLine line, float left, float avail, float top,
                           float lineHeight, LayoutEngine.Capacity cap) {
+        if (line.mLinkChapterIndex >= 0) {
+            drawLinkLine(canvas, line, left, avail, top, lineHeight, cap);
+            return;
+        }
         float unitScale = line.mIsTitle ? Math.max(1f, cap.mTitleScale) : 1f;
         float charSize = cap.mFontSizePx * unitScale;
         float pySize = line.mIsTitle ? cap.mTitlePyFontSizePx : cap.mPyFontSizePx;
@@ -230,6 +246,40 @@ public class RubyTextView extends View {
         return isTitle ? Typeface.create(mTypeface, Typeface.BOLD) : mTypeface;
     }
 
+    /** 书内目录页条目：整行左对齐单行文字 + 右箭头，底部一条细分隔线 */
+    private void drawLinkLine(Canvas canvas, RubyLine line, float left, float avail, float top,
+                              float lineHeight, LayoutEngine.Capacity cap) {
+        mLinkPaint.setTextSize(cap.mFontSizePx);
+        mLinkPaint.setTypeface(typefaceOf(false));
+        mLinkPaint.getFontMetrics(mCharMetrics);
+        StringBuilder label = new StringBuilder();
+        for (RubyLine.Unit unit : line.mUnits) {
+            label.append(unit.mText);
+        }
+        String text = label.toString();
+        float maxTextWidth = Math.max(0f, avail - mLinkPaint.measureText(LINK_ARROW));
+        String shown = ellipsize(text, maxTextWidth);
+        float baseline = top + lineHeight - mCharMetrics.descent;
+        canvas.drawText(shown, left, baseline, mLinkPaint);
+        float textWidth = mLinkPaint.measureText(shown);
+        canvas.drawText(LINK_ARROW, left + textWidth, baseline, mLinkPaint);
+        float lineY = top + lineHeight - 1f;
+        canvas.drawLine(left, lineY, left + avail, lineY, mLinkPaint);
+    }
+
+    private String ellipsize(String text, float maxWidth) {
+        if (maxWidth <= 0f || mLinkPaint.measureText(text) <= maxWidth) {
+            return text;
+        }
+        String ellipsis = "…";
+        float limit = maxWidth - mLinkPaint.measureText(ellipsis);
+        int end = text.length();
+        while (end > 0 && mLinkPaint.measureText(text, 0, end) > limit) {
+            end--;
+        }
+        return text.substring(0, end) + ellipsis;
+    }
+
     /** 多音字拼音下画虚线，提示可点换读音 */
     private void drawMultiUnderline(Canvas canvas, String pinyin, float centerX, float pyBaseline) {
         float halfWidth = mPyPaint.measureText(pinyin) / 2f;
@@ -266,10 +316,33 @@ public class RubyTextView extends View {
             RubyLine line = mLines.get(i);
             float lineHeight = line.mIsTitle ? mTitleLineHeightPx : mLineHeightPx;
             if (touchY >= top && touchY < top + lineHeight) {
+                if (line.mLinkChapterIndex >= 0) {
+                    return -1;
+                }
                 return hitInLine(line, touchX - left, avail);
             }
             top += lineHeight;
             // 段间距落在两行之间，点到这里不算任何一行
+            if (line.mIsParaEnd && i < mLines.size() - 1) {
+                top += mCap.mParaGapPx;
+            }
+        }
+        return -1;
+    }
+
+    /** 命中书内目录页链接行的章下标，未命中返回 -1 */
+    public int hitTestLink(float touchX, float touchY) {
+        if (mLines.isEmpty() || mCap == null) {
+            return -1;
+        }
+        float top = getPaddingTop();
+        for (int i = 0; i < mLines.size(); i++) {
+            RubyLine line = mLines.get(i);
+            float lineHeight = line.mIsTitle ? mTitleLineHeightPx : mLineHeightPx;
+            if (touchY >= top && touchY < top + lineHeight) {
+                return line.mLinkChapterIndex;
+            }
+            top += lineHeight;
             if (line.mIsParaEnd && i < mLines.size() - 1) {
                 top += mCap.mParaGapPx;
             }

@@ -21,6 +21,7 @@ import com.dudu.reader.data.AssetsDataLoader;
 import com.dudu.reader.data.DictData;
 import com.dudu.reader.data.ReaderSettings;
 import com.dudu.reader.data.Theme;
+import com.dudu.reader.service.VocabReview;
 import com.dudu.reader.service.VocabService;
 
 import java.util.ArrayList;
@@ -28,7 +29,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 生字本：列出收录的字与释义，可筛选待复习、标记学会、补写释义、删除。
+ * 生字本：列出收录的字与释义，可筛选待复习、标记学会、补写释义、删除，也可进入抽卡复习模式。
  * 配色与胶囊按钮跟阅读页同一套（走 ReaderSettings 当前主题）。
  *
  * @author AI-Generated
@@ -49,8 +50,23 @@ public class VocabActivity extends AppCompatActivity {
     private Button mBackBtn;
     private Button mFilterBtn;
     private Button mClearBtn;
+    private Button mReviewBtn;
+    private RecyclerView mList;
+    private View mReviewPanel;
+    private TextView mReviewProgress;
+    private TextView mReviewCard;
+    private TextView mReviewHint;
+    private TextView mReviewPinyin;
+    private TextView mReviewDef;
+    private TextView mReviewWords;
+    private Button mReviewFlipBtn;
+    private Button mReviewAgainBtn;
+    private Button mReviewLearnedBtn;
+    private Button mReviewExitBtn;
     private Theme.Palette mPalette;
     private int mFilter = FILTER_ALL;
+    private VocabReview mReview;
+    private boolean mIsReviewFlipped = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -65,17 +81,35 @@ public class VocabActivity extends AppCompatActivity {
         mBackBtn = findViewById(R.id.backBtn);
         mFilterBtn = findViewById(R.id.filterBtn);
         mClearBtn = findViewById(R.id.clearLearnedBtn);
+        mReviewBtn = findViewById(R.id.reviewBtn);
+        mList = findViewById(R.id.vocabList);
+        mReviewPanel = findViewById(R.id.reviewPanel);
+        mReviewProgress = findViewById(R.id.reviewProgress);
+        mReviewCard = findViewById(R.id.reviewCard);
+        mReviewHint = findViewById(R.id.reviewHint);
+        mReviewPinyin = findViewById(R.id.reviewPinyin);
+        mReviewDef = findViewById(R.id.reviewDef);
+        mReviewWords = findViewById(R.id.reviewWords);
+        mReviewFlipBtn = findViewById(R.id.reviewFlipBtn);
+        mReviewAgainBtn = findViewById(R.id.reviewAgainBtn);
+        mReviewLearnedBtn = findViewById(R.id.reviewLearnedBtn);
+        mReviewExitBtn = findViewById(R.id.reviewExitBtn);
         String rootDir = getFilesDir().getAbsolutePath();
         mVocab = new VocabService(rootDir, new DictData(new AssetsDataLoader(getAssets())));
-        RecyclerView list = findViewById(R.id.vocabList);
-        list.setLayoutManager(new LinearLayoutManager(this));
-        list.setHasFixedSize(true);
+        mList.setLayoutManager(new LinearLayoutManager(this));
+        mList.setHasFixedSize(true);
         mAdapter = new VocabAdapter();
-        list.setAdapter(mAdapter);
+        mList.setAdapter(mAdapter);
 
         mBackBtn.setOnClickListener(v -> finish());
         mFilterBtn.setOnClickListener(v -> cycleFilter());
         mClearBtn.setOnClickListener(v -> confirmClearLearned());
+        mReviewBtn.setOnClickListener(v -> startReview());
+        mReviewCard.setOnClickListener(v -> flipCard());
+        mReviewFlipBtn.setOnClickListener(v -> flipCard());
+        mReviewAgainBtn.setOnClickListener(v -> onReviewAgain());
+        mReviewLearnedBtn.setOnClickListener(v -> onReviewLearned());
+        mReviewExitBtn.setOnClickListener(v -> exitReview());
         applyTheme();
         refresh();
     }
@@ -94,9 +128,20 @@ public class VocabActivity extends AppCompatActivity {
         mTopBar.setBackgroundColor(mPalette.mBorder);
         mTitleLabel.setTextColor(mPalette.mFg);
         mEmptyHint.setTextColor(mPalette.mSub);
+        mReviewProgress.setTextColor(mPalette.mSub);
+        mReviewHint.setTextColor(mPalette.mSub);
+        mReviewCard.setTextColor(mPalette.mFg);
+        mReviewPinyin.setTextColor(mPalette.mRuby);
+        mReviewDef.setTextColor(mPalette.mFg);
+        mReviewWords.setTextColor(mPalette.mSub);
         PillButton.style(mBackBtn, mPalette, false, true);
         PillButton.style(mFilterBtn, mPalette, false, true);
         PillButton.style(mClearBtn, mPalette, false, true);
+        PillButton.style(mReviewBtn, mPalette, true, true);
+        PillButton.style(mReviewFlipBtn, mPalette, true, true);
+        PillButton.style(mReviewAgainBtn, mPalette, false, true);
+        PillButton.style(mReviewLearnedBtn, mPalette, true, true);
+        PillButton.style(mReviewExitBtn, mPalette, false, true);
         UiStyle.edgeToEdge(this, mPalette);
         UiStyle.applyInsets(mRoot, mTopBar);
         mAdapter.notifyDataSetChanged();
@@ -125,6 +170,96 @@ public class VocabActivity extends AppCompatActivity {
         mFilterBtn.setText(FILTER_NAMES[mFilter]);
         mAdapter.setEntries(shown);
         mEmptyHint.setVisibility(shown.isEmpty() ? View.VISIBLE : View.GONE);
+        mReviewBtn.setVisibility(mReview == null ? View.VISIBLE : View.GONE);
+        mReviewBtn.setText(stats[1] > 0 ? "开始复习（" + stats[1] + " 字）" : "开始复习");
+    }
+
+    /** 进入抽卡复习；没有待复习的字时提示 */
+    private void startReview() {
+        int pending = mVocab.stats()[1];
+        if (pending == 0) {
+            Toast.makeText(this, "暂无待复习的生字", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        mReview = new VocabReview(mVocab);
+        mIsReviewFlipped = false;
+        mList.setVisibility(View.GONE);
+        mFilterBtn.setVisibility(View.GONE);
+        mClearBtn.setVisibility(View.GONE);
+        mEmptyHint.setVisibility(View.GONE);
+        mReviewPanel.setVisibility(View.VISIBLE);
+        refresh();
+        showReviewCard();
+    }
+
+    /** 退出复习，回到列表 */
+    private void exitReview() {
+        mReview = null;
+        mIsReviewFlipped = false;
+        mReviewPanel.setVisibility(View.GONE);
+        mList.setVisibility(View.VISIBLE);
+        mFilterBtn.setVisibility(View.VISIBLE);
+        mClearBtn.setVisibility(View.VISIBLE);
+        refresh();
+    }
+
+    /** 翻面：显示或收起答案 */
+    private void flipCard() {
+        if (mReview == null) {
+            return;
+        }
+        mIsReviewFlipped = !mIsReviewFlipped;
+        showReviewCard();
+    }
+
+    /** 认识了：标记学会并进入下一张 */
+    private void onReviewLearned() {
+        if (mReview == null) {
+            return;
+        }
+        mReview.markLearned();
+        mIsReviewFlipped = false;
+        showReviewCard();
+    }
+
+    /** 再练一次：累计复习次数并进入下一张 */
+    private void onReviewAgain() {
+        if (mReview == null) {
+            return;
+        }
+        mReview.practiceAgain();
+        mIsReviewFlipped = false;
+        showReviewCard();
+    }
+
+    /** 刷当前卡片；队列走完则结束本轮并回列表 */
+    private void showReviewCard() {
+        if (mReview == null) {
+            return;
+        }
+        if (mReview.isDone()) {
+            Toast.makeText(this, "本轮复习完成，认识了 " + mReview.learnedCount() + " 字",
+                    Toast.LENGTH_SHORT).show();
+            exitReview();
+            return;
+        }
+        VocabService.Entry entry = mReview.current();
+        mReviewProgress.setText(String.format(Locale.ROOT, "第 %d / %d 张 · 本轮已认识 %d 字",
+                mReview.position() + 1, mReview.total(), mReview.learnedCount()));
+        mReviewCard.setText(entry.mChar);
+        mReviewHint.setVisibility(mIsReviewFlipped ? View.GONE : View.VISIBLE);
+        int answerVis = mIsReviewFlipped ? View.VISIBLE : View.GONE;
+        mReviewPinyin.setVisibility(answerVis);
+        mReviewDef.setVisibility(answerVis);
+        mReviewWords.setVisibility(entry.mWords.isEmpty() ? View.GONE : answerVis);
+        if (mIsReviewFlipped) {
+            mReviewPinyin.setText(entry.mPinyin.isEmpty() ? "未注音" : entry.mPinyin);
+            mReviewDef.setText(entry.mDef.isEmpty() ? "（暂无释义）" : entry.mDef);
+            mReviewWords.setText(String.join(" · ", entry.mWords));
+        }
+        mReviewFlipBtn.setVisibility(mIsReviewFlipped ? View.GONE : View.VISIBLE);
+        mReviewAgainBtn.setVisibility(mIsReviewFlipped ? View.VISIBLE : View.GONE);
+        mReviewLearnedBtn.setVisibility(mIsReviewFlipped ? View.VISIBLE : View.GONE);
     }
 
     private void confirmClearLearned() {

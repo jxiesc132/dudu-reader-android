@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/dialogSubLabel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="一字换一字"
+        android:textSize="13sp"
+        android:textColor="#8B7E6B" />
+
+    <EditText
+        android:id="@+id/typoInput"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:inputType="text"
+        android:maxLength="1"
+        android:textSize="20sp"
+        android:hint="输入正确的字" />
+</LinearLayout>

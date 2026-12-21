@@ -3,9 +3,11 @@ import com.dudu.reader.data.PinyinEngine;
 import com.dudu.reader.data.Theme;
 import com.dudu.reader.service.*;
 import com.dudu.reader.util.Json;
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -376,9 +378,162 @@ public class ServiceCheck {
                 && "slide".equals(Theme.PAGE_ANIMS[0]) && "curl".equals(Theme.PAGE_ANIMS[1])
                 && "none".equals(Theme.PAGE_ANIMS[2]));
 
+        checkTocLinks(tmp);
+        checkTypoFix(tmp);
+
         System.out.println("===== 书架与解析 通过 " + pass + " / 失败 " + fail + " =====");
         if (fail > 0) {
             System.exit(1);
         }
+    }
+
+    /** 书内目录页跳转链接：与小程序 tools/self-check.js 同口径的用例 + 真书端到端 */
+    private static void checkTocLinks(Path tmp) throws Exception {
+        ok("目录行归一化：去引导点线 / 尾部页码 / 空白 / 标点",
+                "第1章我们凭什么说自己是人".equals(TocLinks.normTocKey(
+                        " 第1章 我们凭什么说自己是人 ………… 12"))
+                        && "第一回古道腾驹惊白发危峦击剑识青翎".equals(TocLinks.normTocKey(
+                        "第一回 古道腾驹惊白发，危峦击剑识青翎")));
+
+        String toc = String.join("\n",
+                "目录",
+                " 序一 ...... 1",
+                " 第1章 我们凭什么说自己是人 ...... 3",
+                " 第2章 站起来的我们 ...... 9",
+                " 第3章 造物主的考验 ...... 17",
+                "",
+                "正文开始");
+        String body = "序一\n\n人类的文明史……\n\n第1章 我们凭什么说自己是人\n\n朝鲜动物园……\n\n"
+                + "第2章 站起来的我们\n\n为什么……\n\n第3章 造物主的考验\n\n斑鬣狗……\n\n"
+                + "正文里单独一句「第2章 站起来的我们」不该变链接。\n";
+        String text = toc + "\n" + body;
+        int tocEnd = toc.length() + 1;
+        List<Chapter> chapters = new ArrayList<>();
+        chapters.add(new Chapter("目录", 0, text.length()));
+        chapters.add(new Chapter("序一", text.indexOf("序一", tocEnd), text.length()));
+        chapters.add(new Chapter("第1章 我们凭什么说自己是人",
+                text.indexOf("第1章", tocEnd), text.length()));
+        chapters.add(new Chapter("第2章 站起来的我们", text.indexOf("第2章", tocEnd), text.length()));
+        chapters.add(new Chapter("第3章 造物主的考验", text.indexOf("第3章", tocEnd), text.length()));
+        List<TocLinks.Link> links = TocLinks.build(text, chapters);
+        ok("连续目录片（≥3 条）识别成可点击链接", links.size() >= 3, "links=" + links.size());
+        boolean isLegal = true;
+        for (TocLinks.Link l : links) {
+            isLegal &= l.mStart >= 0 && l.mEnd <= text.length() && l.mStart < l.mEnd
+                    && l.mChapterIndex >= 0 && l.mChapterIndex < chapters.size();
+        }
+        ok("目录链接落在合法区间且章号有效", isLegal, "links=" + links.size());
+        boolean hasBody = false;
+        boolean isHead = false;
+        boolean isOrdered = true;
+        for (int i = 0; i < links.size(); i++) {
+            TocLinks.Link l = links.get(i);
+            if (text.substring(l.mStart, l.mEnd).contains("不该变链接")) {
+                hasBody = true;
+            }
+            if (Math.abs(l.mStart - chapters.get(2).mCharStart) <= 2) {
+                isHead = true;
+            }
+            if (i > 0 && l.mStart < links.get(i - 1).mEnd) {
+                isOrdered = false;
+            }
+        }
+        ok("孤立正文命中不成片，不会被误标成链接", !hasBody);
+        ok("章标题行本身不渲染成链接", !isHead);
+        ok("链接按 start 升序且互不重叠", isOrdered);
+        TocLinks.Cursor cursor = new TocLinks.Cursor(links);
+        boolean cursorOk = true;
+        for (TocLinks.Link l : links) {
+            TocLinks.Link hit = cursor.at(l.mStart, l.mEnd);
+            cursorOk &= hit != null && hit.mChapterIndex == l.mChapterIndex;
+        }
+        ok("渲染层游标按行顺序命中链接", cursorOk);
+
+        String two = String.join("\n", "目录", "第一部分", "匮乏塑造了我们", "第1章",
+                "我们凭什么说自己是人", "第2章", "站起来的我们", "", "正文");
+        List<Chapter> ch2 = new ArrayList<>();
+        ch2.add(new Chapter("目录", 0, 10));
+        ch2.add(new Chapter("第一部分 匮乏塑造了我们", 200, 300));
+        ch2.add(new Chapter("第1章 我们凭什么说自己是人", 400, 500));
+        ch2.add(new Chapter("第2章 站起来的我们", 600, 700));
+        List<TocLinks.Link> l2 = TocLinks.build(two, ch2);
+        TocLinks.Cursor cur2 = new TocLinks.Cursor(l2);
+        int f1p = two.indexOf("第一部分");
+        int f2p = two.indexOf("站起来的我们");
+        TocLinks.Link hit1 = cur2.at(f1p, f1p + 5);
+        TocLinks.Link hit2 = cur2.at(f2p, f2p + 7);
+        ok("两行式目录（编号 + 副标题）两行都能跳",
+                l2.size() >= 3 && hit1 != null && hit1.mChapterIndex == 1
+                        && hit2 != null && hit2.mChapterIndex == 3,
+                "links=" + l2.size());
+
+        // 真书端到端：两本精排书，含文末镜像目录与合订本多部目录
+        String realDir = "D:/workbuddy/小程序/测试书";
+        checkRealToc(realDir + "/进击的智人.mobi", 30, true);
+        checkRealToc(realDir + "/金庸作品全集（新修版）（全36册） (金庸作品集).mobi", 100, false);
+    }
+
+    private static void checkRealToc(String path, int minLinks, boolean isJinzhi) {
+        File file = new File(path);
+        if (!file.isFile()) {
+            ok("真书样本存在 " + file.getName(), false, path);
+            return;
+        }
+        try {
+            BookParser.Parsed parsed = BookParser.parse(file, file.getName());
+            String text = parsed.mText;
+            List<Chapter> chapters = ChapterBuilder.buildForReader(text, parsed.mHeadings);
+            List<TocLinks.Link> links = TocLinks.build(text, chapters);
+            boolean isLegal = true;
+            for (TocLinks.Link l : links) {
+                isLegal &= l.mStart >= 0 && l.mEnd <= text.length()
+                        && l.mChapterIndex < chapters.size();
+            }
+            if (isJinzhi) {
+                String first = links.isEmpty() ? "" : text.substring(links.get(0).mStart,
+                        links.get(0).mEnd);
+                ok("真书《进击的智人》：目录页与文末镜像目录都生成链接",
+                        links.size() >= minLinks && first.contains("序一"),
+                        "links=" + links.size() + " first=" + first);
+            } else {
+                int last = links.isEmpty() ? 0 : links.get(links.size() - 1).mChapterIndex;
+                int first = links.isEmpty() ? 0 : links.get(0).mChapterIndex;
+                ok("真书《金庸作品全集》：各分部目录都识别，后半部指向后面的章",
+                        links.size() >= minLinks && last > first + 50,
+                        "links=" + links.size() + " first=" + first + " last=" + last);
+            }
+            ok("真书目录链接区间全部合法 " + file.getName(), isLegal, "links=" + links.size());
+        } catch (RuntimeException e) {
+            ok("真书目录链接解析 " + file.getName(), false, String.valueOf(e));
+        }
+    }
+
+    /** 错别字修订：等长替换、按章隔离、套用与撤销、删书清理 */
+    private static void checkTypoFix(Path tmp) {
+        Path dir = tmp.resolve("typo");
+        BookService svc = new BookService(dir.toString());
+        String bookId = "bk_typo";
+        String raw = "第一行：装点门面。\n第二行：亻装。";
+        svc.setTypoFix(bookId, 0, 4, "妆");
+        ok("错别字修订写入", "妆".equals(svc.typoFixesOf(bookId, 0).get(4))
+                && svc.typoFixesOf(bookId, 0).size() == 1);
+        ok("错别字修订按章隔离", svc.typoFixesOf(bookId, 1).isEmpty());
+        String fixed = BookService.applyTypoFixes(raw, svc.typoFixesOf(bookId, 0));
+        ok("套用修订后等长且只改该字",
+                fixed.length() == raw.length() && fixed.charAt(4) == '妆' && raw.charAt(4) == '装',
+                fixed);
+        svc.setTypoFix(bookId, 0, 4, "");
+        ok("撤销修订恢复原字", BookService.applyTypoFixes(raw, svc.typoFixesOf(bookId, 0))
+                .equals(raw));
+        boolean rejected = false;
+        try {
+            svc.setTypoFix(bookId, 0, 4, "两个");
+        } catch (IllegalArgumentException e) {
+            rejected = true;
+        }
+        ok("多字替换被拒（仅支持一字换一字）", rejected);
+        svc.setTypoFix(bookId, 0, 4, "妆");
+        svc.removeBook(bookId);
+        ok("删书同时清错别字修订文件", !Files.exists(dir.resolve("typo_" + bookId + ".json")));
     }
 }

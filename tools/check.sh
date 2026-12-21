@@ -53,6 +53,8 @@ javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/service/RubyLine.java \
   app/src/main/java/com/dudu/reader/service/TextDecoder.java \
   app/src/main/java/com/dudu/reader/service/TextParser.java \
+  app/src/main/java/com/dudu/reader/service/TocLinks.java \
+  app/src/main/java/com/dudu/reader/service/VocabReview.java \
   app/src/main/java/com/dudu/reader/service/VocabService.java \
   app/src/main/java/com/dudu/reader/service/Paginator.java \
   app/src/main/java/com/dudu/reader/tts/IdleReleaseTimer.java \

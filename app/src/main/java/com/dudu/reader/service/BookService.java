@@ -425,6 +425,7 @@ public class BookService {
         writeBooks(next);
         deleteQuietly(mRoot.resolve("progress_" + id + ".json"));
         deleteQuietly(mRoot.resolve("manual_" + id + ".json"));
+        deleteQuietly(mRoot.resolve("typo_" + id + ".json"));
         deleteQuietly(mRoot.resolve("bookmark_" + id + ".json"));
         deleteQuietly(filesDir().resolve(id + ".txt"));
     }
@@ -605,5 +606,78 @@ public class BookService {
             }
         }
         return out;
+    }
+
+    /**
+     * 写入错别字修订：键为「章节下标:章内字符偏移」，值为替换后的单字，空串删除该条。
+     * 仅接受单字，保证等长替换，目录与进度偏移不变。
+     */
+    public void setTypoFix(String bookId, int chapterIndex, int charOffset, String to) {
+        Map<String, Object> fixes = readTypoFixes(bookId);
+        String key = chapterIndex + ":" + charOffset;
+        if (to == null || to.isEmpty()) {
+            fixes.remove(key);
+        } else {
+            if (to.length() != 1) {
+                throw new IllegalArgumentException("仅支持一字换一字：" + to);
+            }
+            fixes.put(key, to);
+        }
+        try {
+            Files.createDirectories(mRoot);
+            Files.write(mRoot.resolve("typo_" + bookId + ".json"),
+                    Json.stringify(fixes).getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new IllegalStateException("错别字修订写入失败", e);
+        }
+    }
+
+    /** 读错别字修订，返回「章节下标:章内字符偏移」到替换字的映射 */
+    public Map<String, Object> readTypoFixes(String bookId) {
+        Path path = mRoot.resolve("typo_" + bookId + ".json");
+        try {
+            if (!Files.exists(path)) {
+                return new LinkedHashMap<>();
+            }
+            return new LinkedHashMap<>(Json.asMap(Json.parse(
+                    new String(Files.readAllBytes(path), StandardCharsets.UTF_8))));
+        } catch (IOException ignored) {
+            return new LinkedHashMap<>();
+        }
+    }
+
+    /** 取某章的错别字修订，返回章内字符偏移到替换字的映射 */
+    public Map<Integer, String> typoFixesOf(String bookId, int chapterIndex) {
+        Map<Integer, String> out = new LinkedHashMap<>();
+        String prefix = chapterIndex + ":";
+        for (Map.Entry<String, Object> entry : readTypoFixes(bookId).entrySet()) {
+            if (!entry.getKey().startsWith(prefix)) {
+                continue;
+            }
+            String offset = entry.getKey().substring(prefix.length());
+            try {
+                out.put(Integer.parseInt(offset), Json.str(entry.getValue()));
+            } catch (NumberFormatException ignored) {
+                // 单条键损坏时跳过
+            }
+        }
+        return out;
+    }
+
+    /** 按章内偏移把修订字套到正文上，越界或空值跳过 */
+    public static String applyTypoFixes(String text, Map<Integer, String> fixes) {
+        if (text == null || text.isEmpty() || fixes == null || fixes.isEmpty()) {
+            return text == null ? "" : text;
+        }
+        StringBuilder buf = new StringBuilder(text);
+        for (Map.Entry<Integer, String> item : fixes.entrySet()) {
+            int offset = item.getKey();
+            String to = item.getValue();
+            if (offset < 0 || offset >= buf.length() || to == null || to.length() != 1) {
+                continue;
+            }
+            buf.setCharAt(offset, to.charAt(0));
+        }
+        return buf.toString();
     }
 }

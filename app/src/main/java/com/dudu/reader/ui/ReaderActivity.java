@@ -58,6 +58,7 @@ import com.dudu.reader.service.Chapter;
 import com.dudu.reader.service.LayoutEngine;
 import com.dudu.reader.service.RubyLine;
 import com.dudu.reader.service.TextParser;
+import com.dudu.reader.service.TocLinks;
 import com.dudu.reader.service.VocabService;
 import com.dudu.reader.tts.SpeechCursor;
 import com.dudu.reader.tts.TtsController;
@@ -142,6 +143,10 @@ public class ReaderActivity extends AppCompatActivity {
     private List<LayoutEngine.Line> mLineDefs = new ArrayList<>();
     private List<LayoutEngine.Page> mPages = new ArrayList<>();
     private Map<Integer, String> mManualPinyin = new HashMap<>();
+    /** 书内目录页链接，后台识别完成后生效 */
+    private List<TocLinks.Link> mTocLinks = new ArrayList<>();
+    /** 各章错别字修订缓存，按章下标索引 */
+    private final Map<Integer, Map<Integer, String>> mTypoCache = new HashMap<>();
     private LayoutEngine.Capacity mCap;
     private int mChapterIndex;
     private int mPageIndex;
@@ -707,6 +712,11 @@ public class ReaderActivity extends AppCompatActivity {
                     // 拖动起手阈值（4dp）小于系统 touch slop，手滑一下会同时命中点按，必须挡掉
                     return true;
                 }
+                int linkChapter = mContentView.hitTestLink(e.getX(), e.getY());
+                if (linkChapter >= 0) {
+                    jumpToTocLink(linkChapter);
+                    return true;
+                }
                 if (mSettings.isPrecise()) {
                     // 点字不翻页：点到正文单元格就拦下，汉字弹单字菜单，标点等非汉字不动作
                     int pos = mContentView.hitTestCell(e.getX(), e.getY());
@@ -927,6 +937,15 @@ public class ReaderActivity extends AppCompatActivity {
             long readMs = tRead - tStart;
             long parseMs = tParse - tRead;
             runOnUiThread(() -> loadBook(openAt, text, chapters, readMs, parseMs));
+            // 书内目录页链接在后台识别，识别完刷新当前页
+            try {
+                List<TocLinks.Link> links = TocLinks.build(text, chapters);
+                if (!isFinishing() && !isDestroyed()) {
+                    runOnUiThread(() -> applyTocLinks(links));
+                }
+            } catch (RuntimeException e) {
+                TtsLog.w(TAG, "toc links failed: " + e);
+            }
             // 字典预热放最后，不挡首屏
             try {
                 mDict.warmUp();
@@ -1068,7 +1087,13 @@ public class ReaderActivity extends AppCompatActivity {
         String full = mFullText.isEmpty() ? mBookService.readBookText(mBook.mId) : mFullText;
         int start = Math.min(chapter.mCharStart, full.length());
         int end = Math.min(chapter.mCharEnd, full.length());
-        return full.substring(start, Math.max(start, end));
+        String text = full.substring(start, Math.max(start, end));
+        Map<Integer, String> fixes = mTypoCache.get(chapterIndex);
+        if (fixes == null) {
+            fixes = mBookService.typoFixesOf(mBook.mId, chapterIndex);
+            mTypoCache.put(chapterIndex, fixes);
+        }
+        return BookService.applyTypoFixes(text, fixes);
     }
 
     /** 按当前设置重排本章，定位到包含 charOffset 的页 */
@@ -1077,6 +1102,7 @@ public class ReaderActivity extends AppCompatActivity {
         mPageCache.clear();
         mLineCache.clear();
         mManualCache.clear();
+        mTypoCache.clear();
         mPrefetchGen++;
         Chapter chapter = mChapters.get(mChapterIndex);
         ChapterLayout layout = layoutChapter(mChapterIndex, chapter.mTitle, mChapterText,
@@ -1134,7 +1160,8 @@ public class ReaderActivity extends AppCompatActivity {
         }
         int start = Math.min(chapter.mCharStart, fullText.length());
         int end = Math.min(chapter.mCharEnd, fullText.length());
-        String text = fullText.substring(start, Math.max(start, end));
+        String text = BookService.applyTypoFixes(fullText.substring(start, Math.max(start, end)),
+                mBookService.typoFixesOf(bookId, chapterIndex));
         ChapterLayout layout = layoutChapter(chapterIndex, chapter.mTitle, text, cap, bookId);
         mHandler.post(() -> onPrefetched(gen, chapterIndex, layout));
     }
@@ -1187,7 +1214,7 @@ public class ReaderActivity extends AppCompatActivity {
             return new ArrayList<>();
         }
         LayoutEngine.Page page = mPages.get(Math.min(Math.max(0, pageIndex), mPages.size() - 1));
-        return buildRubyLines(mChapterText, mLineDefs, mManualPinyin, page);
+        return buildRubyLines(mChapterText, mLineDefs, mManualPinyin, page, mChapterIndex);
     }
 
     /** 取某章某页的渲染行（跨章翻页动画要提前把目标章的目标页画出来） */
@@ -1206,12 +1233,13 @@ public class ReaderActivity extends AppCompatActivity {
             manual = mBookService.manualPinyinOf(mBook.mId, chapterIndex);
             mManualCache.put(chapterIndex, manual);
         }
-        return buildRubyLines(chapterTextOf(chapterIndex), lines, manual, page);
+        return buildRubyLines(chapterTextOf(chapterIndex), lines, manual, page, chapterIndex);
     }
 
-    /** 按页区间注音并组装成渲染行 */
+    /** 按页区间注音并组装成渲染行，按章下标匹配书内目录页链接 */
     private List<RubyLine> buildRubyLines(String text, List<LayoutEngine.Line> lines,
-                                          Map<Integer, String> manual, LayoutEngine.Page page) {
+                                          Map<Integer, String> manual, LayoutEngine.Page page,
+                                          int chapterIndex) {
         String pageText = text.substring(
                 Math.min(page.mStart, text.length()),
                 Math.min(page.mEnd, text.length()));
@@ -1221,7 +1249,26 @@ public class ReaderActivity extends AppCompatActivity {
         options.mOffsetBase = page.mStart;
         options.mIsOnce = mSettings.isOncePerPage();
         List<PinyinEngine.Segment> segments = mEngine.annotate(pageText, options);
-        return RubyLine.build(segments, lines, page.mLineFrom, page.mLineTo, mCap);
+        TocLinks.Cursor cursor = mTocLinks.isEmpty() ? null : new TocLinks.Cursor(mTocLinks);
+        int chapterBase = chapterIndex >= 0 && chapterIndex < mChapters.size()
+                ? mChapters.get(chapterIndex).mCharStart : 0;
+        return RubyLine.build(segments, lines, page.mLineFrom, page.mLineTo, mCap, cursor, chapterBase);
+    }
+
+    /** 后台识别出的书内目录页链接生效：当前章有链接就重画当前页 */
+    private void applyTocLinks(List<TocLinks.Link> links) {
+        mTocLinks = links == null ? new ArrayList<>() : links;
+        if (mTocLinks.isEmpty() || mChapters.isEmpty() || mPages.isEmpty()) {
+            return;
+        }
+        TtsLog.i(TAG, "tocLinks count=" + mTocLinks.size());
+        Chapter chapter = mChapters.get(mChapterIndex);
+        for (TocLinks.Link link : mTocLinks) {
+            if (link.mEnd > chapter.mCharStart && link.mStart < chapter.mCharEnd) {
+                render();
+                return;
+            }
+        }
     }
 
     private void render() {
@@ -1453,7 +1500,17 @@ public class ReaderActivity extends AppCompatActivity {
         }
     }
 
-    /** 单字菜单：选候选读音、关闭本字注音、收进生字本、查字义 */
+    /** 点书内目录页链接：跳到对应章节开头 */
+    private void jumpToTocLink(int chapterIndex) {
+        if (chapterIndex < 0 || chapterIndex >= mChapters.size()) {
+            return;
+        }
+        stopSpeakIfNeeded();
+        Toast.makeText(this, "跳到 " + mChapters.get(chapterIndex).mTitle, Toast.LENGTH_SHORT).show();
+        loadChapter(chapterIndex, 0);
+    }
+
+    /** 单字菜单：选候选读音、关闭本字注音、收进生字本、查字义、修订错别字 */
     private void showCharMenu(int charOffset) {
         if (charOffset < 0 || charOffset >= mChapterText.length()) {
             return;
@@ -1467,6 +1524,7 @@ public class ReaderActivity extends AppCompatActivity {
         items.add("不注音");
         items.add(mVocab.has(ch) ? "已在生字本" : "收进生字本");
         items.add("查字义（新华字典）");
+        items.add("修订错别字（改这个字）");
         String title = ch + "（" + (candidates.isEmpty() ? "无读音" : join(candidates)) + "）";
         showThemed(new AlertDialog.Builder(this)
                 .setTitle(title)
@@ -1479,9 +1537,49 @@ public class ReaderActivity extends AppCompatActivity {
                         addToVocab(ch, charOffset);
                     } else if (which == candidates.size() + 2) {
                         showCharDef(ch);
+                    } else if (which == candidates.size() + 3) {
+                        showTypoDialog(ch, charOffset);
                     }
                 })
                 .create());
+    }
+
+    /** 修订错别字：输入一个替换字，等长替换后重排本章 */
+    private void showTypoDialog(char ch, int charOffset) {
+        View panel = getLayoutInflater().inflate(R.layout.dialog_typo_edit, null);
+        EditText input = panel.findViewById(R.id.typoInput);
+        TextView sub = panel.findViewById(R.id.dialogSubLabel);
+        sub.setText("把「" + ch + "」改成（一字换一字，目录与进度不受影响）");
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("修订错别字")
+                .setView(panel)
+                .setPositiveButton("保存", (d, which) -> applyTypoFix(ch, charOffset,
+                        input.getText().toString()))
+                .setNegativeButton("取消", null)
+                .setNeutralButton("恢复原字", (d, which) -> applyTypoFix(ch, charOffset, ""))
+                .create();
+        showThemed(dialog);
+        input.requestFocus();
+    }
+
+    /** 写入或撤销错别字修订，空串表示恢复原字 */
+    private void applyTypoFix(char from, int charOffset, String rawTo) {
+        String to = rawTo == null ? "" : rawTo.trim();
+        if (!to.isEmpty() && to.length() != 1) {
+            Toast.makeText(this, "只能改一个字（一字换一字）", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (to.equals(String.valueOf(from))) {
+            to = "";
+        }
+        mBookService.setTypoFix(mBook.mId, mChapterIndex, charOffset, to);
+        mTypoCache.remove(mChapterIndex);
+        repaginate(currentCharOffset());
+        if (to.isEmpty()) {
+            Toast.makeText(this, "已恢复原字：" + from, Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "已修订：" + from + " → " + to, Toast.LENGTH_SHORT).show();
+        }
     }
 
     /** 查字义：弹窗显示新华字典里的拼音、部首、笔画与释义 */
@@ -1910,6 +2008,7 @@ public class ReaderActivity extends AppCompatActivity {
         mBottomBar.setBackgroundColor(Color.TRANSPARENT);
         mContentView.setTextColor(palette.mFg);
         mContentView.setRubyColor(palette.mRuby);
+        mContentView.setLinkColor(palette.mRuby);
         mContentView.setPageBackground(palette.mBg);
         mChapterLabel.setTextColor(palette.mSub);
         // 书名比章节标题再淡一点：同色系、弱一级，不抢正文
@@ -2017,7 +2116,8 @@ public class ReaderActivity extends AppCompatActivity {
         Chapter chapter = mChapters.get(chapterIndex);
         int start = Math.min(chapter.mCharStart, mFullText.length());
         int end = Math.min(chapter.mCharEnd, mFullText.length());
-        String text = mFullText.substring(start, Math.max(start, end));
+        String text = BookService.applyTypoFixes(mFullText.substring(start, Math.max(start, end)),
+                mBookService.typoFixesOf(mBook.mId, chapterIndex));
         ChapterLayout layout = layoutChapter(chapterIndex, chapter.mTitle, text, mCap, mBook.mId);
         mPageCache.put(chapterIndex, layout.mPages);
         mLineCache.put(chapterIndex, layout.mLines);

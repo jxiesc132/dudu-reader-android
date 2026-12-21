@@ -39,9 +39,11 @@ public class RubyLine {
     public final boolean mIsParaEnd;
     public final int mStart;
     public final int mEnd;
+    /** 书内目录页链接指向的章下标，非链接行为 -1 */
+    public final int mLinkChapterIndex;
 
     RubyLine(List<Unit> units, boolean isJustify, float indentEm, boolean isTitle,
-             boolean isParaEnd, int start, int end) {
+             boolean isParaEnd, int start, int end, int linkChapterIndex) {
         mUnits = units;
         mIsJustify = isJustify;
         mIndentEm = indentEm;
@@ -49,6 +51,7 @@ public class RubyLine {
         mIsParaEnd = isParaEnd;
         mStart = start;
         mEnd = end;
+        mLinkChapterIndex = linkChapterIndex;
     }
 
     /**
@@ -62,6 +65,18 @@ public class RubyLine {
      */
     public static List<RubyLine> build(List<PinyinEngine.Segment> segments, List<LayoutEngine.Line> lines,
                                        int from, int to, LayoutEngine.Capacity cap) {
+        return build(segments, lines, from, to, cap, null, 0);
+    }
+
+    /**
+     * 合成渲染行，并按行区间匹配书内目录页链接。
+     *
+     * @param cursor       目录链接游标，可为 null
+     * @param chapterBase  本章首字在全文中的字符偏移
+     */
+    public static List<RubyLine> build(List<PinyinEngine.Segment> segments, List<LayoutEngine.Line> lines,
+                                       int from, int to, LayoutEngine.Capacity cap,
+                                       TocLinks.Cursor cursor, int chapterBase) {
         List<RubyLine> out = new ArrayList<>();
         for (int i = from; i < to && i < lines.size(); i++) {
             LayoutEngine.Line def = lines.get(i);
@@ -93,8 +108,15 @@ public class RubyLine {
             if (units.isEmpty()) {
                 continue;
             }
-            out.add(new RubyLine(units, !def.mIsParaEnd, def.mIndent * cap.mCellEm,
-                    def.mIsTitle, def.mIsParaEnd, def.mStart, def.mEnd));
+            int linkChapter = -1;
+            if (cursor != null) {
+                TocLinks.Link link = cursor.at(chapterBase + def.mStart, chapterBase + def.mEnd);
+                if (link != null) {
+                    linkChapter = link.mChapterIndex;
+                }
+            }
+            out.add(new RubyLine(units, linkChapter < 0 && !def.mIsParaEnd, def.mIndent * cap.mCellEm,
+                    def.mIsTitle, def.mIsParaEnd, def.mStart, def.mEnd, linkChapter));
         }
         return out;
     }

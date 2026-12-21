@@ -1,6 +1,7 @@
 import com.dudu.reader.data.DictData;
 import com.dudu.reader.data.DataLoader;
 import com.dudu.reader.service.BookmarkService;
+import com.dudu.reader.service.VocabReview;
 import com.dudu.reader.service.VocabService;
 
 import java.nio.file.Files;
@@ -122,6 +123,32 @@ public class LibraryCheck {
         ok("清空已学会", svc.clearLearned() == 1);
         ok("清空后只剩一个字", svc.list().size() == 1);
         ok("删除单个字", svc.remove('㐀') && svc.list().isEmpty());
+
+        // 复习抽卡：只抽未学会的字，认识了标记学会并累计复习次数，再练一次只累计次数
+        VocabService rv = new VocabService(tmp.resolve("review").toString(), dict);
+        rv.add('一', "yī", "测试书");
+        rv.add('二', "èr", "测试书");
+        rv.add('三', "sān", "测试书");
+        rv.setLearned('二', true);
+        VocabReview review = new VocabReview(rv);
+        ok("复习队列只含未学会的字", review.total() == 2, String.valueOf(review.total()));
+        ok("初始在队首且未结束", review.position() == 0 && !review.isDone()
+                && review.current() != null);
+        String firstCh = review.current().mChar;
+        review.practiceAgain();
+        ok("再练一次只累计复习次数、不标记学会",
+                review.position() == 1 && findEntry(rv, firstCh.charAt(0)).mReviewCount == 1
+                        && !findEntry(rv, firstCh.charAt(0)).mIsLearned);
+        String secondCh = review.current().mChar;
+        review.markLearned();
+        ok("认识了标记学会并累计复习次数",
+                findEntry(rv, secondCh.charAt(0)).mIsLearned
+                        && findEntry(rv, secondCh.charAt(0)).mReviewCount == 1
+                        && review.learnedCount() == 1);
+        ok("队列走完", review.isDone() && review.current() == null && review.position() == 2);
+        ok("再练一次的字留在待复习队列", rv.reviewQueue().size() == 1
+                && firstCh.equals(rv.reviewQueue().get(0).mChar), String.valueOf(rv.reviewQueue().size()));
+        ok("认识了的不进下一轮", new VocabReview(rv).total() == 1);
     }
 
     private static VocabService.Entry findEntry(VocabService svc, char ch) {
