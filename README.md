@@ -2,9 +2,20 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.7 正式版，2026-12-22）
+## 当前状态（v1.8 正式版，2026-12-22）
 
-`bash tools/check.sh` 全绿（10 套 / 2643 条断言，失败 0）。v1.7 改动见下方「v1.7 变更」；真机（HONOR 300 Pro，Android 17）已验证语速/停顿、常亮、高亮与跨章跟随；v1.7 短句合并已于 2026-12-22 真机复验：第13章跨页到第14章共 128 句，`produced no audio` 0 条、0 秒音频 0 条，含「哦？」「……」合并句的段落全部出声。
+`bash tools/check.sh` 全绿（10 套 / 2662 条断言，失败 0）。v1.8 改动见下方「v1.8 变更」；v1.7 的语速/停顿、常亮、高亮与短句合并在真机（HONOR 300 Pro，Android 17）已复验（第13章跨页到第14章共 128 句，`produced no audio` 0 条、0 秒音频 0 条）。
+
+### v1.8 变更（2026-12-22）
+
+- **应用内提示更新**：书架启动后静默检查 GitHub 最新 release（`https://api.github.com/repos/jack13201/dudu-reader-android/releases/latest`，24 小时一次），发现新版本弹窗显示当前版本、最新版本、安装包大小与更新说明；按钮「立即更新 / 以后再说 / 跳过此版本」（跳过按版本名记到 `ReaderSettings`）
+- **关于页加「检查更新」**：手动检查不受 24 小时间隔与跳过记录限制，已是最新或失败都会 Toast 结果
+- **下载安装包**：`UpdateDownloader` 走 `HttpURLConnection`（`User-Agent: DuduReader`、跟随重定向、非 200 抛错），先落 `cache/update/dudu-reader-release.apk.part`，体积与 `digest` 里的 `sha256` 都对上才改名；进度对话框可取消，失败弹窗可重试
+- **交给系统安装器**：`FileProvider`（`${applicationId}.fileprovider` + `res/xml/file_paths.xml` 的 `cache-path update/`）出 URI，`ACTION_VIEW` + `application/vnd.android.package-archive` + `FLAG_GRANT_READ_URI_PERMISSION`；Android 8+ 未授权时先弹窗引导到 `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES`，授权返回 `onResume` 自动继续安装；清单加 `REQUEST_INSTALL_PACKAGES`
+- **纯 JDK 核心**：`UpdateChecker`（`parse` 解析 `tag_name / body / assets[].name,size,browser_download_url,digest`，`isNewer` 按点分数字段比较、带 `v` 前缀与 `-beta` 后缀都能比，`pickAsset` 优先 `dudu-reader-release.apk` 否则第一个 `.apk`）、`UpdateDownloader`、`Digest.sha256`（`TtsDownloader.sha256` 保留未动）
+- 新增自检：`ServiceCheck` 加 `checkUpdate` 19 条（解析版本名、说明换行、选资产、摘要转小写、无资产不可下载、无固定名取第一个 apk、缺 tag / 空响应返回 null、8 条版本比较、前缀剥离、SHA-256 摘要），书架与解析 138 → 157，全量 2643 → 2662
+- 说明：`/releases/latest` 匿名拉取在 2026-12-22 实测返回 404（仓库 `private=false`、登录态接口正常，疑似账号被 GitHub 标记 spammy，搜索接口报 `User flagged as spammy`），客户端按失败静默处理（仅手动检查时提示），仓库恢复公开可读后无需改代码即可生效
+- 版本：`versionCode 10` / `versionName 1.8`
 
 ### v1.7 变更（2026-12-22）
 
@@ -102,6 +113,8 @@
 - 字库：系统默认 / 导入 TTF / 删除字体
 - 书签：长按书签按钮加/删当前页；点书签按钮打开书签列表
 - 生字本：长按正文单字查释义、改读音、加入生字本（设置里「注音记生字本」默认开，手动注音成功会自动收录并提示）；菜单里「查字义（新华字典）」弹窗显示拼音、部首、笔画与释义（完整字典包优先，未收录回落内置简表，弹窗内可直接收进生字本）；生字本页可筛选、清除已学会，底部「开始复习（N 字）」进入抽卡复习（翻面看答案 → 认识了 / 再练一次）
+**书架与更新**
+- 应用内提示更新：启动后 24 小时一次静默检查 GitHub 最新 release，发现新版本弹窗（当前版本、最新版本、安装包大小、更新说明），可「立即更新 / 以后再说 / 跳过此版本」；关于页「检查更新」可手动查；下载走 `cache/update/`（`.part` 落盘，体积与 sha256 校验通过才改名），完成后经 FileProvider 交给系统安装器，未授权时引导到「安装未知应用」设置页，返回自动继续
 - 书架：导入（TXT/EPUB/DOCX/MOBI/AZW3，读文件与解析在后台线程，导入中按钮显示「正在导入…」）、查重、进度、最近活动排序（最近读过的置顶，刚导入未读的也置顶）、长按卡片菜单（置顶/取消置顶、删除本书，删除二次确认并清掉正文/进度/书签/手动注音）、导入后自动打开阅读；卡片副标题为 `N 章 · 百分比 · 格式`
 - 编码探测：UTF-8 / GB18030 / GBK / Big5 / UTF-16LE / UTF-16BE 按可疑字符（替换符、私用区、控制符）评分；已被错按 UTF-16LE 解出的乱码正文在读取时自动还原并回写
 - 打开速度：进入阅读页先上「正在打开…」，读正文与目录解析放后台线程（主线程只排版渲染）；目录逐行快速预判，首字不是标题开头或超长的行直接跳过 8 个正则；朗读模型预装载延后 1.2 秒，不抢首屏（真机百万字书 5s → 0.2s 级）
@@ -138,11 +151,11 @@
 
 ```bash
 bash tools/build-apk.sh      # 调试包
-bash tools/build-release.sh  # 正式签名包（v1.7）
+bash tools/build-release.sh  # 正式签名包（v1.8）
 ```
 
 调试包产物：`app/build/outputs/apk/debug/app-debug.apk`（约 89 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
-正式包产物：`build/dudu-reader-release.apk`（42,592,741 B，`versionCode 9` / `versionName 1.7`，md5 `ac09afaa03dad5c6b87970d929f45223`；只含 arm64-v8a，release 走 R8）。
+正式包产物：`build/dudu-reader-release.apk`（42,600,989 B，`versionCode 10` / `versionName 1.8`，md5 `795209a6d73c9249c7d5d06023502681`；只含 arm64-v8a，release 走 R8）。
 正式签名：`D:/workbuddy/dudu-release/dudu-release.jks`（RSA 4096，有效期 30 年，不入库），
 密码在仓库根 `keystore.properties`（已被 `.gitignore` 忽略）；`dudu-lineage.bin` 记录「调试签名 → 发布签名」轮换，
 Android 13+ 用发布签名、Android 7~12 沿用调试签名，所以已装的调试版可直接覆盖升级（保留数据）。
@@ -160,7 +173,7 @@ bash tools/check.sh
 | 注音差分（Java vs 小程序 JS） | 120 |
 | 排版差分 | 711 |
 | 渲染合成 | 200 |
-| 书架与解析 | 138 |
+| 书架与解析 | 157 |
 | 书签与生字本 | 49 |
 | 多格式解析 | 23 |
 | MOBI 解析差分 | 42 |

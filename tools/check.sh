@@ -30,6 +30,7 @@ echo "== 6. 编译纯 Java 核心层 =="
 rm -rf build/classes && mkdir -p build/classes
 javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/util/Json.java \
+  app/src/main/java/com/dudu/reader/util/Digest.java \
   app/src/main/java/com/dudu/reader/data/DataLoader.java \
   app/src/main/java/com/dudu/reader/data/DictData.java \
   app/src/main/java/com/dudu/reader/data/FontFiles.java \
@@ -56,6 +57,8 @@ javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/service/TextDecoder.java \
   app/src/main/java/com/dudu/reader/service/TextParser.java \
   app/src/main/java/com/dudu/reader/service/TocLinks.java \
+  app/src/main/java/com/dudu/reader/service/UpdateChecker.java \
+  app/src/main/java/com/dudu/reader/service/UpdateDownloader.java \
   app/src/main/java/com/dudu/reader/service/VocabReview.java \
   app/src/main/java/com/dudu/reader/service/VocabService.java \
   app/src/main/java/com/dudu/reader/service/Paginator.java \

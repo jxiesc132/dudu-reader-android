@@ -2,6 +2,7 @@ import com.dudu.reader.data.FontFiles;
 import com.dudu.reader.data.PinyinEngine;
 import com.dudu.reader.data.Theme;
 import com.dudu.reader.service.*;
+import com.dudu.reader.util.Digest;
 import com.dudu.reader.util.Json;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -390,6 +391,7 @@ public class ServiceCheck {
         checkTocLinks(tmp);
         checkTypoFix(tmp);
         checkChapterTable(tmp);
+        checkUpdate(tmp);
 
         System.out.println("===== 书架与解析 通过 " + pass + " / 失败 " + fail + " =====");
         if (fail > 0) {
@@ -643,6 +645,57 @@ public class ServiceCheck {
                     || (bm.mChapterIndex == 1 && bm.mCharOffset == 70);
         }
         ok("迁移后书签位置换到新章", isMoved, String.valueOf(after.size()));
+    }
+
+    /** 应用内更新：解析 release、版本比较、资产挑选与摘要校验 */
+    private static void checkUpdate(Path tmp) throws Exception {
+        String json = "{\"tag_name\":\"v1.8\",\"body\":\"## 更新\\r\\n- 应用内提示更新\\r\\n\","
+                + "\"assets\":[{\"name\":\"notes.txt\",\"size\":10,"
+                + "\"browser_download_url\":\"https://example.com/notes.txt\"},"
+                + "{\"name\":\"dudu-reader-release.apk\",\"size\":42592741,"
+                + "\"browser_download_url\":\"https://example.com/dudu.apk\","
+                + "\"digest\":\"sha256:D740BC4D9F531D40ED431809B249F0BFB126F07620BE3B88FFC8DD542EC1DBD9\"}]}";
+        UpdateChecker.Release r = UpdateChecker.parse(json);
+        ok("更新：解析版本名去掉 v", r != null && "1.8".equals(r.mVersion),
+                r == null ? "null" : r.mVersion);
+        ok("更新：更新说明统一换行", r != null && "## 更新\n- 应用内提示更新".equals(r.mNotes)
+                && !r.mNotes.contains("\r"), r == null ? "null" : r.mNotes);
+        ok("更新：选中 APK 资产", r != null && "https://example.com/dudu.apk".equals(r.mUrl)
+                && r.mSize == 42592741L, r == null ? "null" : r.mUrl);
+        ok("更新：摘要转小写", r != null && r.mSha256.equals(
+                "d740bc4d9f531d40ed431809b249f0bfb126f07620be3b88ffc8dd542ec1dbd9"),
+                r == null ? "null" : r.mSha256);
+        ok("更新：可下载判定", r != null && r.isDownloadable());
+
+        UpdateChecker.Release noAsset = UpdateChecker.parse(
+                "{\"tag_name\":\"1.9\",\"assets\":[{\"name\":\"other.zip\"}]}");
+        ok("更新：没有 APK 资产时不可下载", noAsset != null && !noAsset.isDownloadable()
+                && "1.9".equals(noAsset.mVersion) && noAsset.mSize == 0, noAsset == null ? "null" : "x");
+        UpdateChecker.Release anyApk = UpdateChecker.parse(
+                "{\"tag_name\":\"2.0\",\"assets\":[{\"name\":\"other.zip\"},"
+                + "{\"name\":\"foo.apk\",\"size\":5,\"browser_download_url\":\"https://example.com/foo.apk\"}]}");
+        ok("更新：无固定名时取第一个 apk", anyApk != null
+                && "https://example.com/foo.apk".equals(anyApk.mUrl), anyApk == null ? "null" : anyApk.mUrl);
+        ok("更新：无 tag 时返回 null", UpdateChecker.parse("{\"assets\":[]}") == null);
+        ok("更新：空响应返回 null", UpdateChecker.parse("") == null
+                && UpdateChecker.parse(null) == null);
+
+        ok("更新：1.7 小于 1.8", UpdateChecker.isNewer("1.7", "1.8"));
+        ok("更新：1.8 不大于 1.8", !UpdateChecker.isNewer("1.8", "1.8"));
+        ok("更新：1.8 大于 1.7", !UpdateChecker.isNewer("1.8", "1.7"));
+        ok("更新：1.9 小于 1.10", UpdateChecker.isNewer("1.9", "1.10"));
+        ok("更新：带 v 前缀也能比", UpdateChecker.isNewer("v1.7", "v1.8")
+                && !UpdateChecker.isNewer("v1.8", "1.8"));
+        ok("更新：1.7 小于 1.7.1", UpdateChecker.isNewer("1.7", "1.7.1"));
+        ok("更新：1.7.1 不小于 1.7", !UpdateChecker.isNewer("1.7.1", "1.7"));
+        ok("更新：非数字后缀忽略", UpdateChecker.isNewer("1.7", "1.8-beta"));
+        ok("更新：版本前缀剥离", "1.8".equals(UpdateChecker.stripV(" v1.8 "))
+                && "".equals(UpdateChecker.stripV(null)));
+
+        File sample = tmp.resolve("digest-sample.bin").toFile();
+        Files.write(sample.toPath(), "abc".getBytes(StandardCharsets.UTF_8));
+        ok("更新：SHA-256 摘要正确", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                .equals(Digest.sha256(sample)));
     }
 
     /** 书首目录页的合成书：目录 8 条，正文 8 章，每章撑到两千多字 */

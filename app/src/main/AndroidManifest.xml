@@ -13,6 +13,9 @@
     <!-- 录音采集用户自己的音色 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- 应用内更新：下载新版本 APK 后交给系统安装器 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application
         android:allowBackup="true"
         android:label="嘟嘟阅读"
@@ -41,5 +44,16 @@
             android:name=".ui.VocabActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+
+        <!-- 应用内更新下载的安装包通过 FileProvider 交给系统安装器 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

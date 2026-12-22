@@ -70,6 +70,8 @@ public class ShelfActivity extends AppCompatActivity {
     private Button mImportBtn;
     private Button mAboutBtn;
     private Theme.Palette mPalette;
+    /** 应用内更新提示 */
+    private UpdatePrompt mUpdatePrompt;
     /** 是否正在导入，导入期间禁用导入按钮 */
     private boolean mIsImporting = false;
     /** 书架读写锁：导入线程与主线程刷新互斥 */
@@ -105,7 +107,9 @@ public class ShelfActivity extends AppCompatActivity {
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "application/x-mobipocket-ebook", "application/vnd.amazon.ebook", "*/*"}));
         mAboutBtn.setOnClickListener(v -> showAboutDialog());
+        mUpdatePrompt = new UpdatePrompt(this);
         refresh();
+        mUpdatePrompt.checkOnStart();
     }
 
     @Override
@@ -114,6 +118,13 @@ public class ShelfActivity extends AppCompatActivity {
         // 主题可能在阅读页里换过，回到书架要跟着变
         applyTheme();
         refresh();
+        mUpdatePrompt.onResume();
+    }
+
+    @Override
+    protected void onDestroy() {
+        mUpdatePrompt.onDestroy();
+        super.onDestroy();
     }
 
     /** 打开一本书的阅读页 */
@@ -176,6 +187,7 @@ public class ShelfActivity extends AppCompatActivity {
                 .setTitle(getString(R.string.about) + " · " + getString(R.string.app_name))
                 .setMessage("版本 " + version + "\n\n" + ABOUT_LICENSES)
                 .setPositiveButton("知道了", null)
+                .setNeutralButton(R.string.update_check, (d, w) -> mUpdatePrompt.checkForUpdate(true))
                 .create();
         dialog.show();
         UiStyle.styleDialog(dialog, palette());

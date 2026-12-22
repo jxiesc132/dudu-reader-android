@@ -36,6 +36,8 @@ public class ReaderSettings {
     private static final String KEY_AUTO_VOCAB = "autoVocab";
     private static final String KEY_SPEECH_SPEED = "speechSpeed";
     private static final String KEY_SPEECH_PAUSE = "speechPause";
+    private static final String KEY_UPDATE_CHECKED_AT = "updateCheckedAt";
+    private static final String KEY_UPDATE_SKIP_VERSION = "updateSkipVersion";
     private static final int DEFAULT_FONT_SIZE = 40;
     private static final int DEFAULT_PY_LEVEL = 3;
     private static final float DEFAULT_LINE_HEIGHT = 2.0f;
@@ -62,6 +64,8 @@ public class ReaderSettings {
     private boolean mIsAutoVocab = true;
     private float mSpeechSpeed = 1.0f;
     private float mSpeechPause = 1.0f;
+    private long mUpdateCheckedAt = 0L;
+    private String mUpdateSkipVersion = "";
 
     public ReaderSettings(Context context) {
         mPrefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -89,6 +93,8 @@ public class ReaderSettings {
         mIsAutoVocab = mPrefs.getBoolean(KEY_AUTO_VOCAB, true);
         mSpeechSpeed = mPrefs.getFloat(KEY_SPEECH_SPEED, 1.0f);
         mSpeechPause = mPrefs.getFloat(KEY_SPEECH_PAUSE, 1.0f);
+        mUpdateCheckedAt = mPrefs.getLong(KEY_UPDATE_CHECKED_AT, 0L);
+        mUpdateSkipVersion = mPrefs.getString(KEY_UPDATE_SKIP_VERSION, "");
     }
 
     public int getFontSize() {
@@ -295,6 +301,26 @@ public class ReaderSettings {
     public void setSpeechPause(float speechPause) {
         mSpeechPause = speechPause;
         mPrefs.edit().putFloat(KEY_SPEECH_PAUSE, speechPause).apply();
+    }
+
+    /** 上次检查更新的时间戳，毫秒；0 表示还没检查过 */
+    public long getUpdateCheckedAt() {
+        return mUpdateCheckedAt;
+    }
+
+    public void setUpdateCheckedAt(long checkedAt) {
+        mUpdateCheckedAt = checkedAt;
+        mPrefs.edit().putLong(KEY_UPDATE_CHECKED_AT, checkedAt).apply();
+    }
+
+    /** 用户点过「跳过此版本」的版本名，空串表示没跳过 */
+    public String getUpdateSkipVersion() {
+        return mUpdateSkipVersion;
+    }
+
+    public void setUpdateSkipVersion(String version) {
+        mUpdateSkipVersion = version == null ? "" : version;
+        mPrefs.edit().putString(KEY_UPDATE_SKIP_VERSION, mUpdateSkipVersion).apply();
     }
 
     /**
