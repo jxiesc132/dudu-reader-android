@@ -6,8 +6,8 @@ import java.util.List;
 /**
  * 朗读文本切句：按中文句末标点切成适合单次合成的句子，再按长度上限二次切分。
  * ZipVoice 每句独立做一次 flow-matching，句子过长会显著拖慢首字延迟，过短又丢语气，
- * 所以上限取 {@link #MAX_CHARS}、下限取 {@link #MIN_CHARS} 后与相邻句合并。
- * 句末标点后的右引号、右括号并回本句，避免出现「”」这种单字句。
+ * 所以上限取 {@link #MAX_CHARS}、下限取 {@link #MIN_CHARS} 后与相邻句合并，
+ * 中间只有空白时跨段也合并。句末标点后的右引号、右括号并回本句，避免出现「”」这种单字句。
  * 每句都带原文起始偏移，供读音覆盖按句换算。
  *
  * @author AI-Generated
@@ -18,6 +18,8 @@ public final class TextSplitter {
     private static final int MAX_CHARS = 80;
     /** 单句最小字数，不足就与相邻句合并 */
     private static final int MIN_CHARS = 8;
+    /** 短句合并后的单句上限 */
+    private static final int MERGE_MAX_CHARS = MAX_CHARS + MIN_CHARS;
     /** 句末标点，命中即断句 */
     static final String END_PUNCT = "。！？!?…";
     /** 次级标点，超长句在此处再切；分号只算停顿，单独断句会把一句话切碎 */
@@ -103,7 +105,7 @@ public final class TextSplitter {
                     || piece.mStart + piece.mText.length() < raw.get(i + 1).mStart;
             marked.add(new Sentence(piece.mText, piece.mStart, isLast));
         }
-        return mergeShort(splitAll(marked));
+        return mergeShort(text, splitAll(marked));
     }
 
     /** 连续句末标点与收尾引号、括号跟着本句走，返回吃到的最后下标 */
@@ -127,18 +129,21 @@ public final class TextSplitter {
         return out;
     }
 
-    /** 相邻且有一句过短的合并成一句，跨段不合并 */
-    private static List<Sentence> mergeShort(List<Sentence> pieces) {
+    /** 相邻且有一句过短的合并成一句；中间只有空白时跨段也合并，合并文本保留空白原文 */
+    private static List<Sentence> mergeShort(String text, List<Sentence> pieces) {
         List<Sentence> out = new ArrayList<>();
         for (Sentence segment : pieces) {
             if (!out.isEmpty()) {
                 Sentence last = out.get(out.size() - 1);
-                boolean isAdjacent = last.mStart + last.mText.length() == segment.mStart;
+                int lastEnd = last.mStart + last.mText.length();
+                boolean isGapBlank = segment.mStart >= lastEnd
+                        && isBlank(text, lastEnd, segment.mStart);
                 boolean isShort = last.mText.length() < MIN_CHARS
                         || segment.mText.length() < MIN_CHARS;
-                if (isAdjacent && isShort
-                        && last.mText.length() + segment.mText.length() <= MAX_CHARS) {
-                    out.set(out.size() - 1, new Sentence(last.mText + segment.mText,
+                int mergedLen = segment.mStart + segment.mText.length() - last.mStart;
+                if (isGapBlank && isShort && mergedLen <= MERGE_MAX_CHARS) {
+                    String gap = text.substring(lastEnd, segment.mStart);
+                    out.set(out.size() - 1, new Sentence(last.mText + gap + segment.mText,
                             last.mStart, segment.mIsParagraphEnd));
                     continue;
                 }
@@ -146,6 +151,16 @@ public final class TextSplitter {
             out.add(segment);
         }
         return out;
+    }
+
+    /** 区间内是否全是空白 */
+    private static boolean isBlank(String text, int from, int to) {
+        for (int i = from; i < to; i++) {
+            if (!Character.isWhitespace(text.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 超过 {@link #MAX_CHARS} 的句子按次级标点切成若干段 */

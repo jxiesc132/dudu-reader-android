@@ -2,9 +2,25 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.6.1 正式版，2026-12-21）
+## 当前状态（v1.7 正式版，2026-12-22）
 
-`bash tools/check.sh` 全绿（10 套 / 2638 条断言，失败 0）。v1.6.1 改动见下方「v1.6.1 变更」；真机（HONOR 300 Pro，Android 17）已安装复验通过。
+`bash tools/check.sh` 全绿（10 套 / 2643 条断言，失败 0）。v1.7 改动见下方「v1.7 变更」；真机（HONOR 300 Pro，Android 17）已验证语速/停顿、常亮、高亮与跨章跟随，短句合并只做了离线全库统计（设备已断开，待连上补真机复验）。
+
+### v1.7 变更（2026-12-22）
+
+- **朗读语速 / 停顿可调**：设置面板「朗读」加语速（0.85× / 1.0× / 1.2×）与停顿（短 / 标准 / 长）两档；`SpeechPace` 算句间静音（逗号 130ms / 句号 260ms / 段末 520ms × 倍率），`silence_scale` 随档位缩放模型内部停顿
+- **按标点分档停顿**：`SpeechPace.gapMs` 按句尾标点与 `mIsParagraphEnd` 分档，`TtsPlayer` 每句后补静音；分号只算停顿不断句
+- **断句上限放宽到 80 字**：`TextSplitter.MAX_CHARS` 60 → 80，超长句按逗号类标点再切，切完不留短于 8 字的碎句
+- **参考音引导语带叙事语气**：`VoiceGuide.TEXT` 换成「那天下午，阳光很好，他慢慢翻开了那本旧书。」
+- **朗读时屏幕常亮**：`ReaderActivity` 朗读期间 `FLAG_KEEP_SCREEN_ON`，停止 / 暂停 / 退出阅读页即清除
+- **朗读高亮跟读**：新增 `SpeechHighlight`（按句区间 + 音频时长 + 已读时长换算当前位置，60ms 刷新），`RubyTextView` 画高亮底色；跨页跨章后高亮跟到新页，停止朗读 / 手动翻页 / 退后台即清除；`Theme.highlightColorOf` 按主题强调色混背景派生，6 套主题含夜间都可读
+- **短句跨段合并**（ZipVoice 对 2–7 token 的超短句返回空音频，`TtsPlayer` 打 `sentence N produced no audio` 后跳过，听感是漏念）：`TextSplitter.mergeShort` 原来只合并紧邻句，段间是 `\n\n  ` 时并不了，而书里短句大多在段首 / 段尾
+  - 改为「短句（`< MIN_CHARS` 8 字）与后一句，中间区间全是空白（`isBlank`，可跨段）且合并后 ≤ `MERGE_MAX_CHARS`（80 + 8 = 88 字）就并成一句」，合并文本保留原空白、`mStart` 取前句、`mIsParagraphEnd` 取后句；合并后可继续链式再并
+  - `SpeechAnnotator.toTokens` 跳过空白字符，合并句里的 `\n` / 空格不再产生空 token
+  - 离线统计 12 本真实书（755,797 句）：<8 字残留 4 句（《满唐华彩》改前单本 145,968 句里 15,227 句 <8 字），最长 88 字，>80 字 949 句，偏移错 0
+- 新增自检：`TtsCheck` 断句 4 条（跨段短句合并、连续短行并成一句、88 字能并 / 89 字不并）、注音 1 条（空白不产生空 token）；朗读管线 137 → 142，全量 2638 → 2643
+- 真机复验（HONOR 300 Pro `AB8DUT4B20000347`）：30s 熄屏超时下朗读全程 `mWakefulness=Awake`；高亮逐字推进、`auto turn page=41/42/45/46/48`、`auto turn chapter=12 offset=0`；6 套主题高亮均清晰；1.2× 64 tokens → 7s（1.0× 同句 8s）、0.85× 136 tokens → 20s、停顿「长」同句 18s
+- 版本：`versionCode 9` / `versionName 1.7`
 
 ### v1.6.1 变更（2026-12-21）
 
@@ -97,7 +113,7 @@
 - 录 12 秒参考音克隆自己的音色，可删除；`no_backup/tts/voices/` 存 wav
 - 跨页/跨章连续朗读：一句读完提前合成下一句，自动翻页不断句
 - 语速（0.85× / 1.0× / 1.2×）与停顿（短 / 标准 / 长）在设置面板「朗读」里调；句间停顿按句尾标点分档（逗号 130ms / 句号 260ms / 段末 520ms，再乘停顿倍率），模型内部停顿随档位缩放 `silence_scale`
-- 断句：`TextSplitter` 单句上限 80 字，超长按逗号类标点再切；按标点 + 注音音素走 `SpeechCursor`，多音字由 App 注音引擎接管
+- 断句：`TextSplitter` 单句上限 80 字，超长按逗号类标点再切；短句（<8 字）与后一句中间只有空白（含跨段）时并成一句，合并后上限 88 字；按标点 + 注音音素走 `SpeechCursor`，多音字由 App 注音引擎接管
 - 参考音：引导语「那天下午，阳光很好，他慢慢翻开了那本旧书。」带叙事语气，零样本克隆可迁移相近的韵律
 - 朗读时屏幕保持常亮（`FLAG_KEEP_SCREEN_ON`，停止/暂停/退出阅读页即清除），自动翻页不间断
 - 朗读高亮：正文按句高亮，按句子时长与已读时间逐字推进（`SpeechHighlight`，60ms 刷新一次）；跨页跨章后高亮跟到新页，停止朗读/手动翻页/退后台即清除；高亮底色按主题强调色混背景派生（`Theme.highlightColorOf`），6 套主题含夜间都可读
@@ -121,11 +137,11 @@
 
 ```bash
 bash tools/build-apk.sh      # 调试包
-bash tools/build-release.sh  # 正式签名包（v1.6.1）
+bash tools/build-release.sh  # 正式签名包（v1.7）
 ```
 
 调试包产物：`app/build/outputs/apk/debug/app-debug.apk`（约 89 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
-正式包产物：`build/dudu-reader-release.apk`（42,592,741 B，`versionCode 8` / `versionName 1.6.1`，md5 `11c59bed03dcbe5073ce6dcd626a7c2b`；只含 arm64-v8a，release 走 R8）。
+正式包产物：`build/dudu-reader-release.apk`（42,592,741 B，`versionCode 9` / `versionName 1.7`，md5 `ac09afaa03dad5c6b87970d929f45223`；只含 arm64-v8a，release 走 R8）。
 正式签名：`D:/workbuddy/dudu-release/dudu-release.jks`（RSA 4096，有效期 30 年，不入库），
 密码在仓库根 `keystore.properties`（已被 `.gitignore` 忽略）；`dudu-lineage.bin` 记录「调试签名 → 发布签名」轮换，
 Android 13+ 用发布签名、Android 7~12 沿用调试签名，所以已装的调试版可直接覆盖升级（保留数据）。
@@ -147,7 +163,7 @@ bash tools/check.sh
 | 书签与生字本 | 49 |
 | 多格式解析 | 23 |
 | MOBI 解析差分 | 42 |
-| 朗读管线 | 137 |
+| 朗读管线 | 142 |
 | 朗读并发 | 28 |
 | 翻页几何 | 1190 |
 

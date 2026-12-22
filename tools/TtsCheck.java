@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -121,8 +122,36 @@ public class TtsCheck {
         }
         ok("超长句切分", longSplit.size() > 1 && isAllShort, "段数 " + longSplit.size());
 
-        List<String> lines = TextSplitter.split("第一行\n第二行\n\n第三行");
+        List<String> lines = TextSplitter.split("第一行写得足够长了吧。\n第二行也写得足够长了吧。\n\n第三行同样写得足够长了吧。");
         ok("换行断句", lines.size() == 3, lines.toString());
+
+        // 跨段短句合并：段间只有空白时并成一句，合并文本保留原空白
+        String crossSrc = "“哦？”\n\n  杨钊笑问道：“今日是谁来见右相？”";
+        List<TextSplitter.Sentence> cross = TextSplitter.splitWithOffset(crossSrc);
+        ok("跨段短句合并", cross.size() == 1 && cross.get(0).mText.equals(crossSrc)
+                && cross.get(0).mIsParagraphEnd, cross.toString());
+
+        List<String> shortLines = TextSplitter.split("第一行\n第二行\n\n第三行");
+        ok("连续短行并成一句", shortLines.size() == 1 && shortLines.get(0).length() == 12,
+                shortLines.toString());
+
+        // 短句并入下一句的上限是 88 字（80 + 8，含中间空白），88 字能并、89 字不并
+        StringBuilder fit = new StringBuilder();
+        for (int i = 0; i < 79; i++) {
+            fit.append('长');
+        }
+        fit.append("。\n\n  哈哈哈！");
+        List<String> mergedFit = TextSplitter.split(fit.toString());
+        ok("合并后不超上限", mergedFit.size() == 1 && mergedFit.get(0).length() == 88,
+                String.valueOf(mergedFit.size()));
+
+        StringBuilder over = new StringBuilder();
+        for (int i = 0; i < 79; i++) {
+            over.append('长');
+        }
+        over.append("。\n\n  好呀好呀！");
+        List<String> mergedOver = TextSplitter.split(over.toString());
+        ok("超上限不合并", mergedOver.size() == 2, String.valueOf(mergedOver.size()));
 
         ok("空串", TextSplitter.split("").isEmpty(), "");
 
@@ -459,6 +488,16 @@ public class TtsCheck {
         ok("含银行音素", joined.contains("y0 in2 h0 ang2"), joined);
         // 全角标点原样保留，模型内部会统一替换成半角再切子句
         ok("标点保留", joined.contains("，") && joined.contains("。"), joined);
+
+        // 合并后的句子带换行与缩进空白，空白不能变成空 token
+        String[] spaced = annotator.toTokens("“哦？”\n\n  杨钊笑问道。", null);
+        boolean isSpacedOk = spaced.length > 0;
+        for (String token : spaced) {
+            if (token.isEmpty() || token.trim().isEmpty()) {
+                isSpacedOk = false;
+            }
+        }
+        ok("空白不产生空 token", isSpacedOk, Arrays.toString(spaced));
 
         // 手改读音覆盖：把「行」改成 xíng
         java.util.Map<Integer, String> manual = new java.util.HashMap<>();

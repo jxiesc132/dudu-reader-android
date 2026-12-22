@@ -74,7 +74,7 @@ public class SpeechAnnotator {
                 for (String token : PinyinPhones.tokens(chars[i])) {
                     append(buf, token);
                 }
-            } else {
+            } else if (!Character.isWhitespace(normalized.charAt(i))) {
                 append(buf, chars[i]);
             }
         }
