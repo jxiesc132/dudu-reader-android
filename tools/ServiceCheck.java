@@ -374,6 +374,15 @@ public class ServiceCheck {
         ok("亮度 白 1 黑 0",
                 Theme.luminance(0xFFFFFFFF) > 0.99f && Theme.luminance(0xFF000000) < 0.01f);
         ok("预设主题共 6 组", Theme.PALETTES.length == 6);
+        boolean isHighlightOk = true;
+        for (Theme.Palette item : Theme.PALETTES) {
+            int hl = Theme.highlightColorOf(item);
+            isHighlightOk &= hl != item.mBg
+                    && Math.abs(Theme.luminance(hl) - Theme.luminance(item.mBg)) > 0.02f;
+        }
+        ok("朗读高亮色在 6 组主题下都与背景可区分", isHighlightOk, "");
+        ok("夜间主题高亮色比背景亮", Theme.luminance(Theme.highlightColorOf(
+                Theme.paletteOf("night"))) > Theme.luminance(Theme.paletteOf("night").mBg), "");
         ok("翻页动画三档", Theme.PAGE_ANIMS.length == 3
                 && "slide".equals(Theme.PAGE_ANIMS[0]) && "curl".equals(Theme.PAGE_ANIMS[1])
                 && "none".equals(Theme.PAGE_ANIMS[2]));

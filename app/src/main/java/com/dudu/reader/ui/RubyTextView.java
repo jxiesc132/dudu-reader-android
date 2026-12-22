@@ -27,14 +27,18 @@ public class RubyTextView extends View {
     private static final int COLOR_PINYIN = 0xFF5B7A6B;
     private static final int COLOR_MULTI = 0xFF8A6A3B;
     private static final int COLOR_LINK = 0xFF8A5A2B;
+    private static final int COLOR_HIGHLIGHT = 0x33F5A623;
     private static final float PY_GAP_RATIO = 0.06f;
     private static final float MULTI_LINE_OFFSET = 2f;
+    private static final float HIGHLIGHT_PAD_RATIO = 0.08f;
+    private static final float HIGHLIGHT_RADIUS_RATIO = 0.16f;
     private static final String LINK_ARROW = " ›";
 
     private final Paint mCharPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mPyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mMultiPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mLinkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mHighlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint.FontMetrics mCharMetrics = new Paint.FontMetrics();
     private final Paint.FontMetrics mPyMetrics = new Paint.FontMetrics();
     private final TurnLayer mTurn = new TurnLayer();
@@ -43,6 +47,9 @@ public class RubyTextView extends View {
     private LayoutEngine.Capacity mCap;
     private Typeface mTypeface;
     private int mPageBg = 0xFFF6F0E2;
+    /** 朗读高亮的章内字符区间 [mHighlightStart, mHighlightEnd)，-1 表示不高亮 */
+    private int mHighlightStart = -1;
+    private int mHighlightEnd = -1;
     private float mFontSizePx = 40f;
     private float mLineHeightPx = 80f;
     private float mTitleLineHeightPx = 88f;
@@ -68,6 +75,7 @@ public class RubyTextView extends View {
         mMultiPaint.setStrokeWidth(1.2f);
         mLinkPaint.setColor(COLOR_LINK);
         mLinkPaint.setStrokeWidth(1.2f);
+        mHighlightPaint.setColor(COLOR_HIGHLIGHT);
     }
 
     /** 设置书内目录页链接行的颜色 */
@@ -98,6 +106,32 @@ public class RubyTextView extends View {
     /** 设置纸页底色：翻页时两张位图要铺上同样的纸色，否则翻开会透出底下的背景 */
     public void setPageBackground(int color) {
         mPageBg = color;
+        invalidate();
+    }
+
+    /** 设置朗读高亮的章内字符区间 [start, end) */
+    public void setHighlight(int start, int end) {
+        if (mHighlightStart == start && mHighlightEnd == end) {
+            return;
+        }
+        mHighlightStart = start;
+        mHighlightEnd = end;
+        invalidate();
+    }
+
+    /** 只换朗读高亮底色，区间不变 */
+    public void setHighlightColor(int color) {
+        mHighlightPaint.setColor(color);
+        invalidate();
+    }
+
+    /** 清除朗读高亮 */
+    public void clearHighlight() {
+        if (mHighlightStart < 0 && mHighlightEnd < 0) {
+            return;
+        }
+        mHighlightStart = -1;
+        mHighlightEnd = -1;
         invalidate();
     }
 
@@ -224,6 +258,7 @@ public class RubyTextView extends View {
         float pyBaseline = charBaseline + mCharMetrics.ascent
                 - pySize * PY_GAP_RATIO - mPyMetrics.descent;
         float x = left + indentWidth;
+        drawLineHighlight(canvas, line, x, gap, top, lineHeight, cap);
         for (RubyLine.Unit unit : line.mUnits) {
             float cellWidth = unit.mWidthEm * cap.mFontSizePx;
             float centerX = x + cellWidth / 2f;
@@ -236,6 +271,47 @@ public class RubyTextView extends View {
             canvas.drawText(unit.mText, centerX, charBaseline, mCharPaint);
             x += cellWidth + gap;
         }
+    }
+
+    /** 先画本行的朗读高亮底色，再画文字，避免底色盖住已画好的字 */
+    private void drawLineHighlight(Canvas canvas, RubyLine line, float startX, float gap,
+                                   float top, float lineHeight, LayoutEngine.Capacity cap) {
+        if (mHighlightStart < 0) {
+            return;
+        }
+        float x = startX;
+        float runStart = -1f;
+        for (RubyLine.Unit unit : line.mUnits) {
+            float cellWidth = unit.mWidthEm * cap.mFontSizePx;
+            boolean isHit = isHighlighted(unit);
+            if (isHit && runStart < 0f) {
+                runStart = x;
+            } else if (!isHit && runStart >= 0f) {
+                drawHighlight(canvas, runStart, x - gap, top, lineHeight, cap.mFontSizePx);
+                runStart = -1f;
+            }
+            x += cellWidth + gap;
+        }
+        if (runStart >= 0f) {
+            drawHighlight(canvas, runStart, x - gap, top, lineHeight, cap.mFontSizePx);
+        }
+    }
+
+    /** 单元格是否落在朗读高亮区间内 */
+    private boolean isHighlighted(RubyLine.Unit unit) {
+        return mHighlightStart >= 0 && unit.mPos >= mHighlightStart && unit.mPos < mHighlightEnd;
+    }
+
+    /** 画朗读高亮底色：圆角矩形覆盖一段连续单元格的拼音槽与汉字槽 */
+    private void drawHighlight(Canvas canvas, float startX, float endX, float top, float lineHeight,
+                               float fontSizePx) {
+        if (endX <= startX) {
+            return;
+        }
+        float pad = fontSizePx * HIGHLIGHT_PAD_RATIO;
+        float radius = fontSizePx * HIGHLIGHT_RADIUS_RATIO;
+        canvas.drawRoundRect(startX - pad, top + pad, endX + pad, top + lineHeight - pad,
+                radius, radius, mHighlightPaint);
     }
 
     /** 标题行加粗；装了用户字库就基于它派生粗体，否则用系统粗体 */

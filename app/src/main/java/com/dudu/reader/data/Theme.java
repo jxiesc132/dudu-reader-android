@@ -102,6 +102,11 @@ public final class Theme {
         return blend(from, to, ratio);
     }
 
+    /** 朗读高亮底色：强调色按比例混进背景，浅底暖黄、深底暗金 */
+    public static int highlightColorOf(Palette palette) {
+        return blend(palette.mRuby, palette.mBg, 0.24f);
+    }
+
     private static int channel(int color, int shift) {
         return (color >> shift) & 0xFF;
     }

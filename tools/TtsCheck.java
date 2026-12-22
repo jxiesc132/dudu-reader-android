@@ -7,6 +7,7 @@ import com.dudu.reader.tts.PageTurnPlan;
 import com.dudu.reader.tts.PinyinPhones;
 import com.dudu.reader.tts.SpeechAnnotator;
 import com.dudu.reader.tts.SpeechCursor;
+import com.dudu.reader.tts.SpeechHighlight;
 import com.dudu.reader.tts.SpeechNormalizer;
 import com.dudu.reader.tts.SpeechPace;
 import com.dudu.reader.tts.TextSplitter;
@@ -52,6 +53,7 @@ public class TtsCheck {
         checkTrim();
         checkPageTurnPlan();
         checkSpeechCursor();
+        checkSpeechHighlight();
         if (args.length > 0) {
             checkAnnotate(args[0]);
         }
@@ -326,6 +328,58 @@ public class TtsCheck {
 
         List<PageTurnPlan.Turn> none = PageTurnPlan.plan(pages, from, to, 0, 0);
         ok("时长为 0 不跨页", none.size() == 1, none.toString());
+    }
+
+    /** 朗读高亮：按句子区间与播放时长换算当前读到的位置，跨句按开始时刻切换 */
+    private static void checkSpeechHighlight() {
+        eq("未开始读取句首", "10", String.valueOf(
+                SpeechHighlight.progressAt(10, 30, 1000, 0)));
+        eq("读一半取句中", "20", String.valueOf(
+                SpeechHighlight.progressAt(10, 30, 1000, 500)));
+        eq("读满取句尾", "30", String.valueOf(
+                SpeechHighlight.progressAt(10, 30, 1000, 1000)));
+        eq("超时不超过句尾", "30", String.valueOf(
+                SpeechHighlight.progressAt(10, 30, 1000, 5000)));
+        eq("负时长取句首", "10", String.valueOf(
+                SpeechHighlight.progressAt(10, 30, 0, 500)));
+        eq("负已读时长取句首", "10", String.valueOf(
+                SpeechHighlight.progressAt(10, 30, 1000, -200)));
+        eq("空区间取句尾", "30", String.valueOf(
+                SpeechHighlight.progressAt(30, 30, 1000, 500)));
+        eq("按比例取整", "15", String.valueOf(
+                SpeechHighlight.progressAt(10, 30, 1000, 250)));
+
+        SpeechHighlight highlight = new SpeechHighlight();
+        ok("空进度没有高亮", highlight.markAt(1000) == null, "");
+        highlight.add(0, 100, 120, 1000, 1000);
+        highlight.add(0, 120, 140, 1000, 2000);
+        SpeechHighlight.Mark before = highlight.markAt(900);
+        ok("开始前没有高亮", before == null, String.valueOf(before));
+        SpeechHighlight.Mark first = highlight.markAt(1500);
+        ok("第一句读一半", first != null && first.mChapterIndex == 0
+                && first.mStart == 100 && first.mPos == 110, String.valueOf(first.mPos));
+        SpeechHighlight.Mark second = highlight.markAt(2500);
+        ok("到点切到第二句", second != null && second.mStart == 120 && second.mPos == 130,
+                String.valueOf(second.mPos));
+        SpeechHighlight.Mark late = highlight.markAt(9999);
+        ok("第二句读满停在句尾", late != null && late.mPos == 140, String.valueOf(late.mPos));
+
+        highlight.add(1, 0, 20, 500, 3000);
+        for (int i = 0; i < 8; i++) {
+            highlight.add(1, 20 + i * 20, 40 + i * 20, 500, 3500 + i * 500);
+        }
+        SpeechHighlight.Mark oldest = highlight.markAt(500);
+        ok("超出上限后丢弃最旧的句子", oldest == null, String.valueOf(oldest));
+        SpeechHighlight.Mark latest = highlight.markAt(3500 + 7 * 500 + 100);
+        ok("保留最近的句子", latest != null && latest.mChapterIndex == 1
+                && latest.mStart == 160 && latest.mPos == 164
+                && latest.highlightEnd() == 165, String.valueOf(latest.mPos));
+        SpeechHighlight.Mark last = highlight.markAt(3500 + 7 * 500 + 500);
+        ok("读满后高亮停在句尾", last != null && last.mPos == 180 && last.highlightEnd() == 180,
+                String.valueOf(last.mPos));
+
+        highlight.clear();
+        ok("清空后没有高亮", highlight.markAt(4600) == null, "");
     }
 
     /** 朗读游标：跨章产出文本、换算读音覆盖、到末尾返回 null */

@@ -62,6 +62,7 @@ import com.dudu.reader.service.RubyLine;
 import com.dudu.reader.service.TocLinks;
 import com.dudu.reader.service.VocabService;
 import com.dudu.reader.tts.SpeechCursor;
+import com.dudu.reader.tts.SpeechHighlight;
 import com.dudu.reader.tts.TtsController;
 import com.dudu.reader.tts.TtsLog;
 import com.dudu.reader.tts.TtsModels;
@@ -103,6 +104,8 @@ public class ReaderActivity extends AppCompatActivity {
     private static final int PRELOAD_TTS_DELAY_MS = 1200;
     /** 底部信息行文字高度兜底（dp），布局还没量出来时用 */
     private static final int BOTTOM_BAR_TEXT_DP = 18;
+    /** 朗读高亮的刷新间隔 */
+    private static final int HIGHLIGHT_TICK_MS = 60;
     /** 其他章节的缓存上限（章数） */
     private static final int CACHE_CHAPTERS = 5;
     private static final int[] BG_SWATCHES = {
@@ -191,6 +194,12 @@ public class ReaderActivity extends AppCompatActivity {
     private String mFullText = "";
     /** 朗读自动翻页 */
     private AutoTurner mAutoTurner;
+    /** 是否处于朗读状态：按钮文案、屏幕常亮与正文高亮都跟着它 */
+    private boolean mIsSpeaking = false;
+    /** 朗读高亮：按句子区间与播放时刻推算当前读到的位置 */
+    private final SpeechHighlight mSpeechHighlight = new SpeechHighlight();
+    /** 朗读高亮刷新任务 */
+    private Runnable mHighlightTick;
     /** 打开书后延迟执行的朗读预装载任务 */
     private final Runnable mPreloadTask = this::preloadTts;
     /** 其他章节的行定义缓存，按章下标索引 */
@@ -1288,6 +1297,7 @@ public class ReaderActivity extends AppCompatActivity {
         LayoutEngine.Page page = mPages.get(mPageIndex);
         Chapter chapter = mChapters.get(mChapterIndex);
         mContentView.setPage(linesOfPage(mPageIndex), mCap);
+        refreshSpeechHighlight();
 
         int globalOffset = chapter.mCharStart + page.mStart;
         double percent = mBook.mTotalChars > 0 ? (double) globalOffset / mBook.mTotalChars * 100 : 0;
@@ -1295,7 +1305,7 @@ public class ReaderActivity extends AppCompatActivity {
         mBookLabel.setText(mBook.mTitle);
         refreshBookmarkBtn();
         // 朗读中保留「朗读 n/m」进度，不被翻页标签覆盖
-        if (!mTts.isPlaying()) {
+        if (!mIsSpeaking && !mTts.isPlaying()) {
             updatePageLabel(percent);
         }
 
@@ -1503,7 +1513,7 @@ public class ReaderActivity extends AppCompatActivity {
         if (mAutoTurner != null) {
             mAutoTurner.cancel();
         }
-        if (mTts != null && mTts.isPlaying()) {
+        if (mIsSpeaking || (mTts != null && mTts.isPlaying())) {
             mTts.stop();
             setSpeaking(false);
         }
@@ -1697,7 +1707,7 @@ public class ReaderActivity extends AppCompatActivity {
     private void styleTopBarButtons() {
         Theme.Palette palette = mSettings.palette();
         PillButton.style(mBookmarkBtn, palette, mBookmark != null && hasBookmarkAtPage(), true);
-        PillButton.style(mSpeakBtn, palette, mTts != null && mTts.isPlaying(), true);
+        PillButton.style(mSpeakBtn, palette, mIsSpeaking || (mTts != null && mTts.isPlaying()), true);
         PillButton.style(mSettingsBtn, palette, false, true);
     }
 
@@ -2020,6 +2030,7 @@ public class ReaderActivity extends AppCompatActivity {
         mContentView.setRubyColor(palette.mRuby);
         mContentView.setLinkColor(palette.mRuby);
         mContentView.setPageBackground(palette.mBg);
+        mContentView.setHighlightColor(Theme.highlightColorOf(palette));
         mChapterLabel.setTextColor(palette.mSub);
         // 书名比章节标题再淡一点：同色系、弱一级，不抢正文
         mBookLabel.setTextColor(Theme.mix(palette.mSub, palette.mBg, 0.78f));
@@ -2034,7 +2045,7 @@ public class ReaderActivity extends AppCompatActivity {
 
     /** 朗读按钮：未在播就从头读本章，正在播就停下 */
     private void toggleSpeak() {
-        if (mTts.isPlaying()) {
+        if (mIsSpeaking || mTts.isPlaying()) {
             mTts.stop();
             mAutoTurner.cancel();
             setSpeaking(false);
@@ -2092,6 +2103,12 @@ public class ReaderActivity extends AppCompatActivity {
             public void onSentenceAt(int chapterIndex, int start, int end, int durationMs,
                                      int leadMs) {
                 mAutoTurner.onSentenceAt(chapterIndex, start, end, durationMs, leadMs);
+                if (!mIsSpeaking) {
+                    return;
+                }
+                mSpeechHighlight.add(chapterIndex, start, end, durationMs,
+                        SystemClock.uptimeMillis() + Math.max(0, leadMs));
+                refreshSpeechHighlight();
             }
 
             @Override
@@ -2149,6 +2166,8 @@ public class ReaderActivity extends AppCompatActivity {
                 return;
             }
             int page = LayoutEngine.pageIndexOf(pages, offset);
+            // 跨章翻页的目标页按新章偏移画，先撤掉旧章高亮，落页后按新进度重画
+            mContentView.clearHighlight();
             startTurnAnim(PageFlip.DIR_NEXT, chapterIndex, page, anim);
             return;
         }
@@ -2166,12 +2185,54 @@ public class ReaderActivity extends AppCompatActivity {
         render();
     }
 
-    /** 切换按钮文案，停止后把页码标签从「朗读 n/m」恢复成普通页码 */
+    /** 切换朗读状态：按钮文案、页码标签、屏幕常亮与正文高亮 */
     private void setSpeaking(boolean isSpeaking) {
+        mIsSpeaking = isSpeaking;
         mSpeakBtn.setText(isSpeaking ? R.string.speak_stop : R.string.speak);
         styleTopBarButtons();
-        if (!isSpeaking) {
-            refreshPageLabel();
+        if (isSpeaking) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            mSpeechHighlight.clear();
+            startHighlightTick();
+            return;
+        }
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        stopHighlightTick();
+        mSpeechHighlight.clear();
+        mContentView.clearHighlight();
+        refreshPageLabel();
+    }
+
+    /** 按当前朗读进度刷新正文高亮 */
+    private void refreshSpeechHighlight() {
+        SpeechHighlight.Mark mark = mIsSpeaking
+                ? mSpeechHighlight.markAt(SystemClock.uptimeMillis()) : null;
+        if (mark == null || mark.mChapterIndex != mChapterIndex) {
+            mContentView.clearHighlight();
+            return;
+        }
+        mContentView.setHighlight(mark.mStart, mark.highlightEnd());
+    }
+
+    /** 启动朗读高亮的定时刷新 */
+    private void startHighlightTick() {
+        stopHighlightTick();
+        mHighlightTick = new Runnable() {
+            @Override
+            public void run() {
+                refreshSpeechHighlight();
+                if (mIsSpeaking && mHighlightTick == this) {
+                    mHandler.postDelayed(this, HIGHLIGHT_TICK_MS);
+                }
+            }
+        };
+        mHandler.postDelayed(mHighlightTick, HIGHLIGHT_TICK_MS);
+    }
+
+    private void stopHighlightTick() {
+        if (mHighlightTick != null) {
+            mHandler.removeCallbacks(mHighlightTick);
+            mHighlightTick = null;
         }
     }
 
@@ -2467,6 +2528,8 @@ public class ReaderActivity extends AppCompatActivity {
     protected void onDestroy() {
         cancelHideTopBar();
         stopClock();
+        stopHighlightTick();
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         mPrefetchExecutor.shutdownNow();
         mHandler.removeCallbacksAndMessages(null);
         if (mBatteryReceiver != null) {
