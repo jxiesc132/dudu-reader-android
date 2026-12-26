@@ -5,6 +5,7 @@ import com.dudu.reader.service.*;
 import com.dudu.reader.util.Digest;
 import com.dudu.reader.util.Json;
 import java.io.File;
+import java.lang.reflect.Constructor;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -391,6 +392,7 @@ public class ServiceCheck {
         checkTocLinks(tmp);
         checkTypoFix(tmp);
         checkChapterTable(tmp);
+        checkChapterRefine(tmp);
         checkUpdate(tmp);
 
         System.out.println("===== 书架与解析 通过 " + pass + " / 失败 " + fail + " =====");
@@ -696,6 +698,209 @@ public class ServiceCheck {
         Files.write(sample.toPath(), "abc".getBytes(StandardCharsets.UTF_8));
         ok("更新：SHA-256 摘要正确", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
                 .equals(Digest.sha256(sample)));
+    }
+
+    /** 合并管线：两行式标题、误识别编号章、碎章尾、尾目录、书首空章、大章番外补切、幂等、旧表迁移 */
+    private static void checkChapterRefine(Path tmp) throws Exception {
+        String body = repeat("这是用来把两章之间的距离撑过四百字节的正文内容。", 30);
+        String two = "第1章\n起风\n\n" + body + "第2章\n云涌\n\n" + body + "第3章\n雨落\n\n" + body;
+        List<Chapter> twoOut = ChapterBuilder.buildForReader(two, null);
+        ok("合并管线：两行式标题合成「第1章 起风」", twoOut.size() == 3
+                && "第1章 起风".equals(twoOut.get(0).mTitle)
+                && "第2章 云涌".equals(twoOut.get(1).mTitle)
+                && "第3章 雨落".equals(twoOut.get(2).mTitle), String.valueOf(twoOut.size()));
+        ok("合并管线：两行式标题合并后区间连续",
+                twoOut.size() == 3 && twoOut.get(0).mCharEnd == twoOut.get(1).mCharStart
+                        && twoOut.get(1).mCharEnd == twoOut.get(2).mCharStart,
+                String.valueOf(twoOut.size()));
+
+        String bogus = "第1章 起风\n正文一。\n一、他说道。\n正文二。\n第2章 云涌\n正文三。\n";
+        List<Chapter> bogusOut = ChapterBuilder.buildForReader(bogus, null);
+        ok("合并管线：删「一、正文句子」误识别章", bogusOut.size() == 2
+                && "第1章 起风".equals(bogusOut.get(0).mTitle)
+                && bogusOut.get(0).mCharEnd == bogusOut.get(1).mCharStart,
+                String.valueOf(bogusOut.size()));
+        String normalNum = "一、起风\n正文一。\n二、云涌\n正文二。\n";
+        ok("合并管线：真编号章不误删", ChapterBuilder.buildForReader(normalNum, null).size() == 2);
+
+        StringBuilder tiny = new StringBuilder();
+        for (int i = 1; i <= 10; i++) {
+            tiny.append("第").append(i).append("章 标题").append(i).append('\n');
+            for (int k = 0; k < 30; k++) {
+                tiny.append("正文内容正文内容正文内容正文内容正文内容。\n");
+            }
+        }
+        for (int i = 11; i <= 16; i++) {
+            tiny.append("第").append(i).append("章 小章").append(i).append("\n正文\n");
+        }
+        List<Chapter> tinyOut = ChapterBuilder.buildForReader(tiny.toString(), null);
+        int tinyCut = tiny.toString().indexOf("第11章 小章");
+        ok("合并管线：书尾连续碎章删掉并从上一章截断", tinyOut.size() == 10
+                && tinyOut.get(9).mCharEnd == tinyCut,
+                tinyOut.size() + " end=" + tinyOut.get(tinyOut.size() - 1).mCharEnd + " cut=" + tinyCut);
+
+        StringBuilder tailToc = new StringBuilder("第1章 甲\n正文一。\n第2章 乙\n正文二。\n目录\n");
+        for (int i = 1; i <= 8; i++) {
+            tailToc.append("第").append(i).append("章 标题\n");
+        }
+        String tocText = tailToc.toString();
+        List<Chapter> tocList = new ArrayList<>();
+        tocList.add(new Chapter("第1章 甲", 0, tocText.indexOf("第2章")));
+        tocList.add(new Chapter("第2章 乙", tocText.indexOf("第2章"), tocText.indexOf("目录")));
+        tocList.add(new Chapter("目录", tocText.indexOf("目录"), tocText.length()));
+        List<Chapter> tocOut = ChapterRefiner.refine(tocText, tocList);
+        ok("合并管线：书尾镜像目录章删掉并截断", tocOut.size() == 2
+                && tocOut.get(1).mCharEnd == tocText.indexOf("目录"),
+                String.valueOf(tocOut.size()));
+        String tocRows = "目录\n第1章 甲\n第2章 乙\n第3章 丙\n第4章 丁\n第5章 戊\n第6章 己\n第7章 庚\n";
+        String headToc = tocRows + "第1章 甲\n正文一。\n第2章 乙\n正文二。\n";
+        List<Chapter> headTocList = new ArrayList<>();
+        headTocList.add(new Chapter("目录", 0, tocRows.length()));
+        headTocList.add(new Chapter("第1章 甲", tocRows.length(),
+                headToc.indexOf("第2章", tocRows.length())));
+        headTocList.add(new Chapter("第2章 乙", headToc.indexOf("第2章", tocRows.length()),
+                headToc.length()));
+        List<Chapter> headTocOut = ChapterRefiner.refine(headToc, headTocList);
+        ok("合并管线：书首目录章不误删", headTocOut.size() == headTocList.size()
+                && "目录".equals(headTocOut.get(0).mTitle)
+                && headTocOut.get(0).mCharEnd == tocRows.length(),
+                String.valueOf(headTocOut.size()));
+
+        String front = "封面\n书名页\n第1章 起风\n正文一。\n第2章 云涌\n正文二。\n";
+        List<Chapter> frontList = new ArrayList<>();
+        frontList.add(new Chapter("封面", 0, 3));
+        frontList.add(new Chapter("书名页", 3, 7));
+        frontList.add(new Chapter("第1章 起风", 7, front.indexOf("第2章")));
+        frontList.add(new Chapter("第2章 云涌", front.indexOf("第2章"), front.length()));
+        List<Chapter> frontOut = ChapterRefiner.refine(front, frontList);
+        ok("合并管线：书首空章删掉并并入上一章", frontOut.size() == 2
+                && "第1章 起风".equals(frontOut.get(0).mTitle)
+                && frontOut.get(0).mCharStart == 7
+                && frontOut.get(0).mCharEnd == front.indexOf("第2章"),
+                String.valueOf(frontOut.size()));
+
+        StringBuilder big = new StringBuilder();
+        for (int i = 1; i <= 5; i++) {
+            big.append("第").append(i).append("章 正文").append(i).append('\n');
+            for (int k = 0; k < 60; k++) {
+                big.append("这是正文，用来把章节撑到两千字左右的距离，再多写一点。\n");
+            }
+        }
+        big.append("第6章 大结局\n");
+        for (int k = 0; k < 400; k++) {
+            big.append("这是结局的正文，用来把章节撑到很长很长，再多写一点。\n");
+        }
+        big.append("\n番外一 后来\n");
+        for (int k = 0; k < 60; k++) {
+            big.append("番外一的正文内容，用来把番外撑到四百字以上，再多写一点。\n");
+        }
+        big.append("\n番外二 以后\n");
+        for (int k = 0; k < 60; k++) {
+            big.append("番外二的正文内容，用来把番外撑到四百字以上，再多写一点。\n");
+        }
+        big.append("\n第7章 尾声\n这是尾声。\n");
+        List<Chapter> bigOut = ChapterBuilder.buildForReader(big.toString(), null);
+        int extraCount = 0;
+        for (Chapter c : bigOut) {
+            if (c.mTitle.startsWith("番外")) {
+                extraCount++;
+            }
+        }
+        ok("合并管线：大章内的番外补切成章", bigOut.size() == 9 && extraCount == 2,
+                "size=" + bigOut.size() + " extra=" + extraCount);
+        ok("合并管线：补切后区间首尾相接",
+                isContinuous(bigOut), String.valueOf(bigOut.size()));
+
+        String shortTail = big.toString().replace("\n第7章 尾声\n这是尾声。\n", "");
+        List<Chapter> shortOut = ChapterBuilder.buildForReader(shortTail, null);
+        ok("合并管线：切分尾段过短时并回最后一个番外",
+                shortOut.size() == 8 && shortOut.get(7).mCharEnd == shortTail.length(),
+                String.valueOf(shortOut.size()));
+
+        ok("合并管线：幂等", sameChapters(twoOut, ChapterRefiner.refine(two, twoOut))
+                && sameChapters(bigOut, ChapterRefiner.refine(big.toString(), bigOut)));
+
+        List<BookParser.Heading> headings = new ArrayList<>();
+        headings.add(newHeading("第1章", two.indexOf("第1章")));
+        headings.add(newHeading("第2章", two.indexOf("第2章")));
+        headings.add(newHeading("第3章", two.indexOf("第3章")));
+        List<Chapter> headOut = ChapterBuilder.buildForReader(two, headings);
+        ok("合并管线：标题表只有章号时也合副标题", headOut.size() == 3
+                && "第1章 起风".equals(headOut.get(0).mTitle),
+                headOut.isEmpty() ? "empty" : headOut.get(0).mTitle);
+        ok("build 保持与 JS 等价不套管线", "第1章".equals(ChapterBuilder.build(two, headings).get(0).mTitle));
+
+        checkResolverRefine(tmp);
+    }
+
+    /** 老书打开：v1.8.1 落盘的旧表自动套管线并迁移进度 */
+    private static void checkResolverRefine(Path tmp) throws Exception {
+        Path dir = tmp.resolve("refine");
+        BookService svc = new BookService(dir.toString());
+        BookService.Book book = new BookService.Book();
+        book.mTitle = "两行式标题书";
+        book.mFileName = "两行式标题书.txt";
+        svc.addBook(book);
+        String text = "第1章\n起风\n\n"
+                + repeat("正文内容正文内容正文内容正文内容正文内容。", 30)
+                + "第2章\n云涌\n\n" + repeat("正文内容正文内容正文内容正文内容正文内容。", 30);
+        svc.saveBookText(book.mId, text);
+        List<Chapter> oldRule = TextParser.parse(text);
+        svc.saveChapters(book.mId, oldRule);
+        BookService.Progress progress = new BookService.Progress();
+        progress.mChapterIndex = 0;
+        progress.mCharOffset = 4;
+        progress.mPercent = 10;
+        svc.saveProgress(book.mId, progress);
+        List<Chapter> next = ChapterResolver.forReader(svc, book.mId, text);
+        ok("老书旧表打开自动套合并管线", next.size() == 2 && "第1章 起风".equals(next.get(0).mTitle)
+                && "第2章 云涌".equals(next.get(1).mTitle), String.valueOf(next.size()));
+        ok("旧表迁移后章数回写 books.json", svc.getBook(book.mId).mChapterCount == 2,
+                String.valueOf(svc.getBook(book.mId).mChapterCount));
+        ok("旧表迁移后章节表落盘", sameChapters(next, svc.readChapters(book.mId)));
+        BookService.Progress moved = svc.getProgress(book.mId);
+        ok("旧表迁移后进度不丢", moved.mCharOffset == 4,
+                moved.mChapterIndex + ":" + moved.mCharOffset);
+        List<Chapter> again = ChapterResolver.forReader(svc, book.mId, text);
+        ok("老书第二次打开不再迁移", sameChapters(next, again));
+    }
+
+    private static BookParser.Heading newHeading(String title, int offset) throws Exception {
+        Constructor<BookParser.Heading> ctor = BookParser.Heading.class
+                .getDeclaredConstructor(String.class, int.class, int.class);
+        ctor.setAccessible(true);
+        return ctor.newInstance(title, offset, 1);
+    }
+
+    private static String repeat(String s, int n) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            b.append(s).append('\n');
+        }
+        return b.toString();
+    }
+
+    private static boolean isContinuous(List<Chapter> list) {
+        for (int i = 1; i < list.size(); i++) {
+            if (list.get(i).mCharStart != list.get(i - 1).mCharEnd) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean sameChapters(List<Chapter> a, List<Chapter> b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            Chapter x = a.get(i);
+            Chapter y = b.get(i);
+            if (!x.mTitle.equals(y.mTitle) || x.mCharStart != y.mCharStart || x.mCharEnd != y.mCharEnd) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 书首目录页的合成书：目录 8 条，正文 8 章，每章撑到两千多字 */

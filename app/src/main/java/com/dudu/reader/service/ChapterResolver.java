@@ -32,7 +32,7 @@ public final class ChapterResolver {
             base = ChapterBuilder.buildForReader(text, null);
         } else {
             old = stored;
-            base = stored;
+            base = ChapterRefiner.refine(text, stored);
         }
         List<Chapter> next = ChapterBuilder.withFrontToc(text, base);
         if (stored.isEmpty() || !sameTable(old, next)) {

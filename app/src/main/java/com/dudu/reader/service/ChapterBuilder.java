@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
  *       「第一回 / 古道腾驹惊白发」两行式标题；</li>
  *   <li>normalizeMobiHeadings 用目录标题反查校准章节起点，修掉 filepos 换算的固定偏差。</li>
  * </ul>
+ * 阅读页用的合并管线见 {@link ChapterRefiner}，由 {@link #buildForReader} 接在 {@link #build} 之后。
  *
  * @author AI-Generated
  */
@@ -51,11 +52,14 @@ public final class ChapterBuilder {
     private static final Pattern RE_MULTI_SPACE = Pattern.compile("[ \t\u3000]{2,}");
     /** ECMAScript 的 \\s 集合：Java 的 \\s 只有 ASCII 空白，不含 U+2003 / U+3000 这类排版空格 */
     private static final String JS_SPACE = "[\\t\\n\\u000B\\f\\r \\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]";
-    private static final Pattern RE_STRIP_ALL_SPACE = Pattern.compile(JS_SPACE + "+");
+    /** 去空白 */
+    static final Pattern RE_STRIP_ALL_SPACE = Pattern.compile(JS_SPACE + "+");
     private static final Pattern RE_STRIP_PUNCT = Pattern.compile(
             JS_SPACE + "|" + "[，,。.、；;：:！!？?（）()\\[\\]【】「」『』“”\"'…—\\-_·]");
-    private static final Pattern RE_SENTENCE_END = Pattern.compile("[。！？!?；;]");
-    private static final Pattern RE_STUB_TITLE = Pattern.compile(
+    /** 句末标点 */
+    static final Pattern RE_SENTENCE_END = Pattern.compile("[。！？!?；;]");
+    /** 只有章号的短标题 */
+    static final Pattern RE_STUB_TITLE = Pattern.compile(
             "^\\s*(?:第\\s*[0-9零〇一二三四五六七八九十百千两廿卅OoIVXLCDM]+\\s*(?:章|回|节|篇|卷|部|集|册)"
                     + "|Chapter\\s*\\d+|CHAPTER\\s*\\d+|卷\\s*[0-9一二三四五六七八九十]+|\\d{1,4})\\s*$");
 
@@ -86,7 +90,7 @@ public final class ChapterBuilder {
     }
 
     /**
-     * App 侧入口：在 {@link #build} 之上补一层兜底。
+     * App 侧入口：在 {@link #build} 之上补一层兜底与合并管线。
      * 标题表全部越界或互相重复时 {@code build} 会返回空表，
      * 阅读页拿到 0 章就是白屏，这里退回行首规则。
      *
@@ -99,7 +103,7 @@ public final class ChapterBuilder {
         if (chapters.isEmpty()) {
             chapters = dedupeChapters(text, TextParser.parse(text));
         }
-        return chapters;
+        return ChapterRefiner.refine(text, chapters);
     }
 
     /**
