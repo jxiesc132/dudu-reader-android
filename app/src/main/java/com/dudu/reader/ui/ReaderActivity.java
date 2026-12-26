@@ -108,6 +108,8 @@ public class ReaderActivity extends AppCompatActivity {
     private static final int HIGHLIGHT_TICK_MS = 60;
     /** 其他章节的缓存上限（章数） */
     private static final int CACHE_CHAPTERS = 5;
+    /** 字表等级文案：0 一级 / 1 二级 / 2 三级 / 3 表外 */
+    private static final String[] RARE_LEVEL_NAMES = {"一级字", "二级字", "三级字", "表外字"};
     private static final int[] BG_SWATCHES = {
             0xFFF6F0E2, 0xFFC7EDCC, 0xFFDCE7D8, 0xFFEADFC8, 0xFFFFFFFF, 0xFF1C1E1F,
             0xFFF2F2F7, 0xFFE8F0FE, 0xFFFDF2E9, 0xFFEDE7F6, 0xFFE0F2F1, 0xFF212121
@@ -1542,7 +1544,7 @@ public class ReaderActivity extends AppCompatActivity {
         }
         items.add("不注音");
         items.add(mVocab.has(ch) ? "已在生字本" : "收进生字本");
-        items.add("查字义（新华字典）");
+        items.add("查字义");
         items.add("修订错别字（改这个字）");
         String title = ch + "（" + (candidates.isEmpty() ? "无读音" : join(candidates)) + "）";
         showThemed(new AlertDialog.Builder(this)
@@ -1602,29 +1604,18 @@ public class ReaderActivity extends AppCompatActivity {
         }
     }
 
-    /** 查字义：弹窗显示新华字典里的拼音、部首、笔画与释义 */
+    /** 查字义：弹窗显示拼音、部首、笔画与释义；字典没收录时用拼音表与字形表兜底 */
     private void showCharDef(char ch) {
         DictData.Entry entry = mDict.lookup(ch);
         View panel = getLayoutInflater().inflate(R.layout.dialog_char_def, null);
         TextView sub = panel.findViewById(R.id.dialogSubLabel);
         TextView defView = panel.findViewById(R.id.charDefText);
-        if (entry == null || entry.mDef.isEmpty()) {
-            sub.setText("新华字典");
-            defView.setText("新华字典里没有收录「" + ch + "」");
-        } else {
-            StringBuilder buf = new StringBuilder();
-            if (!entry.mPinyin.isEmpty()) {
-                buf.append(entry.mPinyin);
-            }
-            if (!entry.mRadical.isEmpty()) {
-                buf.append(buf.length() > 0 ? " · " : "").append("部首 ").append(entry.mRadical);
-            }
-            if (!entry.mStrokes.isEmpty()) {
-                buf.append(buf.length() > 0 ? " · " : "").append(entry.mStrokes).append(" 画");
-            }
-            buf.append(" · ").append(mDict.isFromFullPack(ch) ? "新华字典" : "内置简表");
-            sub.setText(buf.toString());
+        if (entry != null && !entry.mDef.isEmpty()) {
+            sub.setText(defSummary(ch, entry));
             defView.setText(entry.mDef);
+        } else {
+            sub.setText(fallbackSummary(ch));
+            defView.setText(fallbackText(ch));
         }
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle(String.valueOf(ch))
@@ -1634,6 +1625,60 @@ public class ReaderActivity extends AppCompatActivity {
             builder.setNegativeButton("收进生字本", (d, w) -> addToVocab(ch, 0));
         }
         showThemed(builder.create());
+    }
+
+    /** 有释义时的副标题：拼音 · 部首 · 笔画 · 来源 */
+    private String defSummary(char ch, DictData.Entry entry) {
+        StringBuilder buf = new StringBuilder();
+        if (!entry.mPinyin.isEmpty()) {
+            buf.append(entry.mPinyin);
+        }
+        appendGlyph(buf, entry.mRadical, entry.mStrokes);
+        buf.append(" · ").append(sourceName(mDict.sourceOf(ch)));
+        return buf.toString();
+    }
+
+    /** 没释义时的副标题：拼音表的读音 · 字形表的部首笔画 · 字表等级 */
+    private String fallbackSummary(char ch) {
+        StringBuilder buf = new StringBuilder();
+        String py = mPinyinData.lookup(ch);
+        if (!py.isEmpty()) {
+            buf.append(py);
+        }
+        String[] glyph = mDict.glyphOf(ch);
+        if (glyph != null) {
+            appendGlyph(buf, glyph[0], glyph[1]);
+        }
+        int level = mPinyinData.rareLevel(ch);
+        buf.append(buf.length() > 0 ? " · " : "").append(RARE_LEVEL_NAMES[level]);
+        return buf.toString();
+    }
+
+    /** 没释义时的正文：说明未收录，并指路到生字本补释义 */
+    private String fallbackText(char ch) {
+        String tail = mVocab.has(ch) ? "可在生字本里点它补充释义。" : "可先收进生字本，再补释义。";
+        return "字典暂未收录「" + ch + "」的释义。" + tail;
+    }
+
+    /** 副标题里拼「部首 X · N 画」 */
+    private static void appendGlyph(StringBuilder buf, String radical, String strokes) {
+        if (!radical.isEmpty()) {
+            buf.append(buf.length() > 0 ? " · " : "").append("部首 ").append(radical);
+        }
+        if (!strokes.isEmpty()) {
+            buf.append(buf.length() > 0 ? " · " : "").append(strokes).append(" 画");
+        }
+    }
+
+    /** 释义来源文案 */
+    private static String sourceName(int source) {
+        if (source == DictData.SOURCE_FULL) {
+            return "新华字典";
+        }
+        if (source == DictData.SOURCE_SUPPLEMENT) {
+            return "补充字典";
+        }
+        return "内置简表";
     }
 
     private void applyManualPinyin(int charOffset, String pinyin) {

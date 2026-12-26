@@ -2,9 +2,28 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.8 正式版，2026-12-22）
+## 当前状态（v1.8.1 正式版，2026-12-26）
 
-`bash tools/check.sh` 全绿（10 套 / 2662 条断言，失败 0）。v1.8 改动见下方「v1.8 变更」；v1.7 的语速/停顿、常亮、高亮与短句合并在真机（HONOR 300 Pro，Android 17）已复验（第13章跨页到第14章共 128 句，`produced no audio` 0 条、0 秒音频 0 条）。
+`bash tools/check.sh` 全绿（10 套 / 2677 条断言，失败 0）。v1.8.1 改动见下方「v1.8.1 变更」；v1.7 的语速/停顿、常亮、高亮与短句合并在真机（HONOR 300 Pro，Android 17）已复验（第13章跨页到第14章共 128 句，`produced no audio` 0 条、0 秒音频 0 条）。
+
+### v1.8.1 变更（2026-12-26）
+
+- **查字义补全**：新增 `assets/dict/supplement.dat`（6010 字，来自 mapull/chinese-dictionary，MIT）与 `assets/dict/glyph.dat`（20928 字，只存部首笔画）
+  - 补的是拼音表里有读音、但 `xinhua.dat` 没收录的字：一级字 4 个全补（铝 屎 囱 啰）、二级 77、三级 5573、表外 356；其中 2944 字有实义释义、3054 字只写「同“X”」回链、12 字只有例词；「胕」这类「能注音、查无释义」的字现在有释义了
+  - 释义来源分三档：`xinhua.dat`（新华字典，14809 字）→ `supplement.dat`（补充字典，6010 字）→ `char_defs.txt`（内置简表，759 字）；`DictData.sourceOf(ch)` 返回来源，`lookup` 按此顺序回落
+  - 补充包主读音沿用拼音表 `dict.txt` 的读音（mapull 首读音与我们不一致的 304 字不再打架），其余读音写成「另读 xx：…」；释义里的 `～` 仍按原字替换
+  - 过滤脏数据：74 条纯编号释义（「⑦。」「①～⑤。」）丢弃，只有繁体回链的写成「同“X”」，既无释义又无回链的 74 字跳过；`xinhua.dat` 里部首为空的 7746 行用 `glyph.dat` 补齐（如 丂 部首一 2 画）
+- **查字弹窗兜底**：`ReaderActivity.showCharDef` 在没释义时不再只显示「新华字典里没有收录」，副标题给「拼音表读音 · 部首笔画 · 字表等级（一级字/二级字/三级字/表外字）」，正文提示可收进生字本再补释义；有释义时副标题的来源标签随 `sourceOf` 显示「新华字典 / 补充字典 / 内置简表」；单字菜单文案「查字义（新华字典）」改为「查字义」
+- **生成脚本**：`tools/import-dict-supplement.js`（读 `build/dict-cache/char_detail.json` 与 `char_base.json`，输出两份资产，可复现）
+- 新增自检：`LibraryCheck` 加 15 条（补充包字数、字形表字数、胕释义/多音/主读音/波浪号、一级 4 字、回链写法、来源枚举、例词兜底、空部首补齐、字形表查不到与可查），书签与生字本 49 → 64，全量 2662 → 2677
+- 版本：`versionCode 11` / `versionName 1.8.1`
+- 真机复验（2026-12-26，HONOR 300 Pro `AB8DUT4B20000347`，Android 17，装 `build/dudu-reader-release.apk` 后 `versionCode=11 / versionName=1.8.1`）：自建 1 章 TXT（「查字弹窗测试」含 10 个测试字）导入阅读页，逐个长按 → 「查字义」核对弹窗：
+  - `胕`：副标题「fū · 部首 月 · 9 画 · 补充字典」，正文「⒈皮肤：“尾湛胕渍。” ⒉足。 另读fú：浮肿：“寒热胕肿。”」（波浪号已换原字）
+  - `製`：「zhì · 部首 衣 · 14 画 · 补充字典」+「同“制”」；`圞`：「luán · 部首 囗 · 26 画 · 补充字典」+「例词：团圞」；`猋`：「biāo · 部首 犬 · 12 画 · 补充字典」+「例词：猋腾」
+  - `铝`：「lǚ · 部首 钅 · 11 画 · 补充字典」+ 元素释义；`屎`：「shǐ · 部首 尸 · 9 画 · 补充字典」+ 三条编号释义
+  - `丂`（原 xinhua 空部首）：「yú · 部首 一 · 2 画 · 新华字典」+ 释义，部首笔画由字形表补齐；`一` 仍「yī · 部首 一 · 1 画 · 新华字典」
+  - 兜底：`炘`（拼音表有读音、三档字典都无）→「xīn · 部首 火 · 8 画 · 二级字」+「字典暂未收录「炘」的释义。可先收进生字本，再补释义。」；点「收进生字本」后再查 →「可在生字本里点它补充释义。」，单字菜单该行变「已在生字本」；`㐀`（无读音、无字形）→ 副标题仅「表外字」+ 同款正文
+  - 生字本：从弹窗「收进生字本」后卡片自动带上补充字典释义（`胕` / `fū` / 胕释义，来自 v181-dict-test），长按编辑框「释义」已预填；测完已删除测试字与测试书、清理 `/sdcard/Download/v181-dict-test.txt` 与 `/data/local/tmp/dudu-v181.apk`，`tts.log` 0 条 `E/`（仅原有 `Update: check failed: HTTP 404` 一条 W）
 
 ### v1.8 变更（2026-12-22）
 
@@ -112,7 +131,7 @@
 - 主题：羊皮纸 / 护眼绿 / 复古棕 / 夜间 + 自定义前景/背景/强调色，全界面统一
 - 字库：系统默认 / 导入 TTF / 删除字体
 - 书签：长按书签按钮加/删当前页；点书签按钮打开书签列表
-- 生字本：长按正文单字查释义、改读音、加入生字本（设置里「注音记生字本」默认开，手动注音成功会自动收录并提示）；菜单里「查字义（新华字典）」弹窗显示拼音、部首、笔画与释义（完整字典包优先，未收录回落内置简表，弹窗内可直接收进生字本）；生字本页可筛选、清除已学会，底部「开始复习（N 字）」进入抽卡复习（翻面看答案 → 认识了 / 再练一次）
+- 生字本：长按正文单字查释义、改读音、加入生字本（设置里「注音记生字本」默认开，手动注音成功会自动收录并提示）；菜单里「查字义」弹窗显示拼音、部首、笔画与释义（新华字典 → 补充字典 → 内置简表依次回落；字典都没收录时显示拼音表的读音、字形表的部首笔画与字表等级），弹窗内可直接收进生字本；生字本页可筛选、清除已学会，底部「开始复习（N 字）」进入抽卡复习（翻面看答案 → 认识了 / 再练一次）
 **书架与更新**
 - 应用内提示更新：启动后 24 小时一次静默检查 GitHub 最新 release，发现新版本弹窗（当前版本、最新版本、安装包大小、更新说明），可「立即更新 / 以后再说 / 跳过此版本」；关于页「检查更新」可手动查；下载走 `cache/update/`（`.part` 落盘，体积与 sha256 校验通过才改名），完成后经 FileProvider 交给系统安装器，未授权时引导到「安装未知应用」设置页，返回自动继续
 - 书架：导入（TXT/EPUB/DOCX/MOBI/AZW3，读文件与解析在后台线程，导入中按钮显示「正在导入…」）、查重、进度、最近活动排序（最近读过的置顶，刚导入未读的也置顶）、长按卡片菜单（置顶/取消置顶、删除本书，删除二次确认并清掉正文/进度/书签/手动注音）、导入后自动打开阅读；卡片副标题为 `N 章 · 百分比 · 格式`
@@ -151,11 +170,11 @@
 
 ```bash
 bash tools/build-apk.sh      # 调试包
-bash tools/build-release.sh  # 正式签名包（v1.8）
+bash tools/build-release.sh  # 正式签名包（v1.8.1）
 ```
 
 调试包产物：`app/build/outputs/apk/debug/app-debug.apk`（约 89 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
-正式包产物：`build/dudu-reader-release.apk`（42,600,989 B，`versionCode 10` / `versionName 1.8`，md5 `795209a6d73c9249c7d5d06023502681`；只含 arm64-v8a，release 走 R8）。
+正式包产物：`build/dudu-reader-release.apk`（42,785,448 B，`versionCode 11` / `versionName 1.8.1`，md5 `54d1a6a9fdc22ebb196328c5adf54e4d`；只含 arm64-v8a，release 走 R8）。
 正式签名：`D:/workbuddy/dudu-release/dudu-release.jks`（RSA 4096，有效期 30 年，不入库），
 密码在仓库根 `keystore.properties`（已被 `.gitignore` 忽略）；`dudu-lineage.bin` 记录「调试签名 → 发布签名」轮换，
 Android 13+ 用发布签名、Android 7~12 沿用调试签名，所以已装的调试版可直接覆盖升级（保留数据）。
@@ -174,7 +193,7 @@ bash tools/check.sh
 | 排版差分 | 711 |
 | 渲染合成 | 200 |
 | 书架与解析 | 157 |
-| 书签与生字本 | 49 |
+| 书签与生字本 | 64 |
 | 多格式解析 | 23 |
 | MOBI 解析差分 | 42 |
 | 朗读管线 | 142 |
@@ -189,7 +208,7 @@ bash tools/check.sh
 
 ```
 app/src/main/assets/pinyin/   拼音数据（由 tools/export-dict.js 从小程序导出）
-app/src/main/assets/dict/     内置释义表 char_defs.txt（由 tools/export-defs.js 导出）+ 新华字典完整包 xinhua.dat（14809 字，由小程序 tools/dict-pack/xinhua.dat 拷入）
+app/src/main/assets/dict/     内置释义表 char_defs.txt（由 tools/export-defs.js 导出）+ 新华字典完整包 xinhua.dat（14809 字，由小程序 tools/dict-pack/xinhua.dat 拷入）+ 补充字典 supplement.dat（6010 字）与字形表 glyph.dat（20928 字，均由 tools/import-dict-supplement.js 从 mapull/chinese-dictionary 生成）
 app/src/main/assets/voice/    内置男女声参考音频
 app/src/main/java/com/dudu/reader/
     data/      拼音数据、注音引擎、设置、主题（纯 Java）

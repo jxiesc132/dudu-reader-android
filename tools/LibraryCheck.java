@@ -46,6 +46,8 @@ public class LibraryCheck {
         ok("内置释义表 759 字", dict.builtinSize() == 759, String.valueOf(dict.builtinSize()));
         ok("内置完整字典包", dict.hasFullPack());
         ok("完整字典包 14809 字", dict.fullPackSize() == 14809, String.valueOf(dict.fullPackSize()));
+        ok("补充字典包 6010 字", dict.supplementSize() == 6010, String.valueOf(dict.supplementSize()));
+        ok("字形表 20928 字", dict.glyphSize() == 20928, String.valueOf(dict.glyphSize()));
         DictData.Entry entry = dict.lookup('一');
         ok("完整字典优先", entry != null && entry.mDef.startsWith("⒈数目字")
                 && dict.isFromFullPack('一'), entry == null ? "null" : entry.mDef.substring(0, 20));
@@ -61,6 +63,39 @@ public class LibraryCheck {
         ok("完整包没收录时回落内置表", dict.lookup('丳') != null && !dict.isFromFullPack('丳')
                 && "串（古字）".equals(dict.lookup('丳').mDef), dict.lookup('丳') == null ? "null" : dict.lookup('丳').mDef);
         ok("两边都没收录返回 null", dict.lookup('㐀') == null);
+
+        // 补充字典包：拼音表有读音、新华字典没收录的字
+        DictData.Entry fu = dict.lookup('胕');
+        ok("补充包可查（胕）", fu != null && fu.mDef.contains("皮肤") && "月".equals(fu.mRadical)
+                && "9".equals(fu.mStrokes), fu == null ? "null" : fu.mDef);
+        ok("补充包多音写成另读", fu != null && fu.mDef.contains("另读fú") && fu.mDef.contains("浮肿"),
+                fu == null ? "null" : fu.mDef);
+        ok("补充包主读音沿用拼音表", fu != null && "fū".equals(fu.mPinyin), fu == null ? "null" : fu.mPinyin);
+        ok("补充包波浪号换成字", fu != null && !fu.mDef.contains("～"), fu == null ? "null" : fu.mDef);
+        ok("补充包一级字可查（铝/屎/囱/啰）", dict.lookup('铝') != null && dict.lookup('屎') != null
+                && dict.lookup('囱') != null && dict.lookup('啰') != null);
+        DictData.Entry zhi = dict.lookup('製');
+        ok("补充包只有回链时写成同字", zhi != null && zhi.mDef.startsWith("同“制”"),
+                zhi == null ? "null" : zhi.mDef);
+        ok("补充包释义来源", dict.sourceOf('胕') == DictData.SOURCE_SUPPLEMENT
+                && dict.sourceOf('一') == DictData.SOURCE_FULL
+                && dict.sourceOf('丳') == DictData.SOURCE_BUILTIN
+                && dict.sourceOf('㐀') == DictData.SOURCE_NONE,
+                dict.sourceOf('胕') + "/" + dict.sourceOf('一') + "/" + dict.sourceOf('丳') + "/" + dict.sourceOf('㐀'));
+        ok("补充包不算完整包", !dict.isFromFullPack('胕') && dict.hasDef('胕') && !dict.hasDef('㐀'));
+        ok("补充包例词兜底", dict.lookup('圞') != null && dict.lookup('圞').mDef.startsWith("例词："),
+                dict.lookup('圞') == null ? "null" : dict.lookup('圞').mDef);
+
+        // 字形表：完整包部首为空的行用字形表补齐，查不到释义也能给出部首笔画
+        DictData.Entry empty = dict.lookup('丂');
+        ok("完整包空部首用字形表补齐", empty != null && "一".equals(empty.mRadical) && "2".equals(empty.mStrokes),
+                empty == null ? "null" : empty.mRadical + "/" + empty.mStrokes);
+        String[] glyph = dict.glyphOf('㐀');
+        ok("字形表未收录返回 null", glyph == null);
+        String[] glyph2 = dict.glyphOf('猋');
+        ok("字形表可查（猋）", glyph2 != null && "犬".equals(glyph2[0]) && "12".equals(glyph2[1]),
+                glyph2 == null ? "null" : glyph2[0] + "/" + glyph2[1]);
+        ok("字形表与释义独立", dict.lookup('猋') != null && dict.sourceOf('猋') == DictData.SOURCE_SUPPLEMENT);
     }
 
     private static void checkBookmark(Path tmp) {
