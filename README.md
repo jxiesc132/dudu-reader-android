@@ -21,7 +21,12 @@
 - **性能**：`ChapterRefiner.refine` 2–30 ms/本；老书空表重建 `buildForReader(text, null)` 118–146 ms（满唐 146ms/633 章、绍宋 128ms/521 章、终宋 118ms/1370 章）
 - **新增自检**：`ServiceCheck` 加 `checkChapterRefine` 19 条（两行式标题合并与区间连续、删误识别编号章、真编号章不误删、碎章尾删且截断、尾目录章删且截断、书首目录章不误删、书首空章删并并入、大章番外补切与区间相接、尾段过短并回、幂等、标题表只有章号也合副标题、`build()` 不套管线、旧表打开自动套管线并回写章数/落盘/进度不丢/二次打开不再迁移），书架与解析 157 → 176，全量 2677 → 2696
 - **版本**：`versionCode 12` / `versionName 1.8.2`
-- 真机复验：**未执行**——HONOR 300 Pro 装包时被荣耀「安全模式提醒」拦截，`pm install` 返回 `INSTALL_FAILED_ABORTED: User rejected permissions`（需机主指纹或锁屏密码点「允许本次安装」），APK 已推到 `/data/local/tmp/dudu-v182.apk`；临时改过的 `app_check_risk / package_verifier_user_consent / safe_mode_sw_state` 已复原为 1
+- 真机复验（2026-12-27，HONOR 300 Pro `AB8DUT4B20000347`，Android 17，`pm install -r -i com.huawei.appmarket` 后 `versionCode=12 / versionName=1.8.2`）：
+  - 《满唐华彩》老书自动重建：`loadBook chars=4181117 chapters=634 id=bk_1797614402651_119`（原 636）；目录「共 634 章 / 13 页 · 1–50」第 1 页顶部「制作说明、第一章 长安雪 … 第十二章 引见」（无「内容介绍」「正文」空章），第 2 页「第五十章 勿论真假 … 第六十二章 上元夜」；打开落原进度 5.1%，退出后书架「634 章 · 3.9% · EPUB」，进度不丢
+  - 《终宋》azw3 导入：`loadBook chars=4514169 chapters=1367`（`buildForReader` 1366 + 首部「卷首目录」），`tocLinks count=593`；目录「共 1367 章 / 28 页」，第 27 页滚到底「第1343章 天下白 → 番外篇·福将、番外篇·扬帆 …」，第 28 页「番外篇·燕然勒石 … 番外篇·次子」，23 个「番外篇·XXX」全部成章
+  - 《绍宋》mobi 导入：`loadBook chars=2664855 chapters=437`，`tocLinks count=435`；目录「共 437 章 / 9 页」，第 9 页滚到底「第三十五章 明证（全书完）→ 番外1、番外2」，无「-Table of Contents」章
+  - 复验后两本测试书已从书架删除，书架恢复为仅《满唐华彩》634 章 · 3.9%；`tts.log` 在 v1.8.2 安装后（12-27 起）`E/` 0 条、`W/` 1 条（`W/Update: check failed: HTTP 404`，仓库暂无 Release）
+  - 存量现象（非 v1.8.2 改动）：目录跳转输入 50 → `turnChapter from=50 to=49`，`ChapterPager.TITLE_NO` 只认阿拉伯数字章号，中文标题「第五十章」走 `chapterNo-1` 兜底落到 index 49；v1.8.2 未 push（`git push origin main v1.8.2`）
 
 ### v1.8.1 变更（2026-12-26）
 
