@@ -26,7 +26,9 @@ public class RenderCheck {
             "半角abc混排ABC123与中文混排，测试 0.6 权重换算是否一致。",
             "连续空行\n\n\n段落之间有空行。\n\n结尾。",
             "这一行很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长，要在很多位置断行。",
-            "翀背着书笈，衣袂上沾了露水，笑说从重庆一路走来。"
+            "翀背着书笈，衣袂上沾了露水，笑说从重庆一路走来。",
+            "他说：“我……不知道。”然后……走了——再也没回来。",
+            "标点连排：……——……——……，句号。"
     };
 
     private static final int[] FONT_SIZES = {32, 40, 60, 120, 240};
@@ -153,9 +155,9 @@ public class RenderCheck {
             if (unit.mPos != expectPos) {
                 return fail(label, "偏移断裂 期望=" + expectPos + " 实际=" + unit.mPos);
             }
-            char ch = text.charAt(expectPos);
-            if (!String.valueOf(ch).equals(unit.mText)) {
-                return fail(label, "字符不符 偏移=" + expectPos + " 期望=" + ch + " 实际=" + unit.mText);
+            String want = text.substring(expectPos, Math.min(text.length(), expectPos + unit.mText.length()));
+            if (!want.equals(unit.mText)) {
+                return fail(label, "字符不符 偏移=" + expectPos + " 期望=" + want + " 实际=" + unit.mText);
             }
             if (unit.mWidthEm <= 0f) {
                 return fail(label, "宽度非正 偏移=" + expectPos + " 宽度=" + unit.mWidthEm);
@@ -163,10 +165,57 @@ public class RenderCheck {
             if (unit.mIsRuby && unit.mPinyin.isEmpty()) {
                 return fail(label, "注音标记为空 偏移=" + expectPos);
             }
-            expectPos++;
+            expectPos += unit.mText.length();
         }
         if (expectPos != def.mEnd) {
             return fail(label, "字符丢失 期望到=" + def.mEnd + " 实际到=" + expectPos);
+        }
+        return checkSqueeze(label, text, def, rubyLine);
+    }
+
+    /**
+     * 标点挤压口径：渲染行的单元格宽度之和必须等于 LayoutEngine.lineWidth 的预算宽度，
+     * 每个标点的贴边锚点必须与 LayoutEngine.unitAnchor 一致 —— 否则排版算的行宽和画出来的对不上。
+     * 连续相同的实心符号（…… / ——）并成一个多字单元，宽度按字数计、锚点居中。
+     */
+    private static boolean checkSqueeze(String label, String text, LayoutEngine.Line def,
+                                        RubyLine rubyLine) {
+        String lineText = text.substring(def.mStart, def.mEnd);
+        int len = lineText.length();
+        double sum = 0;
+        int idx = 0;
+        for (RubyLine.Unit unit : rubyLine.mUnits) {
+            sum += unit.mWidthEm;
+            if (unit.mText.length() == 1) {
+                int expectAnchor = LayoutEngine.unitAnchor(lineText, idx, 0, len);
+                if (unit.mAnchor != expectAnchor) {
+                    return fail(label, "锚点不符 偏移=" + (def.mStart + idx) + " 期望=" + expectAnchor
+                            + " 实际=" + unit.mAnchor);
+                }
+            } else {
+                char c = unit.mText.charAt(0);
+                boolean isSame = LayoutEngine.isSolidPairChar(c);
+                for (int k = 1; k < unit.mText.length() && isSame; k++) {
+                    isSame = unit.mText.charAt(k) == c;
+                }
+                if (!isSame) {
+                    return fail(label, "多字单元不是同符号连排 偏移=" + (def.mStart + idx)
+                            + " 文本=" + unit.mText);
+                }
+                if (unit.mAnchor != 0) {
+                    return fail(label, "连排单元锚点应为居中 偏移=" + (def.mStart + idx)
+                            + " 实际=" + unit.mAnchor);
+                }
+                if (Math.abs(unit.mWidthEm - mLastCap.mCellEm * unit.mText.length()) > 1e-2) {
+                    return fail(label, "连排单元宽度应为字数×单元格宽 偏移=" + (def.mStart + idx)
+                            + " 实际=" + unit.mWidthEm);
+                }
+            }
+            idx += unit.mText.length();
+        }
+        double expect = LayoutEngine.lineWidth(lineText, 0, len) * mLastCap.mCellEm;
+        if (Math.abs(sum - expect) > 1e-2) {
+            return fail(label, "行宽不符 渲染=" + sum + " 预算=" + expect);
         }
         return true;
     }

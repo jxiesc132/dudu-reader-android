@@ -8,11 +8,14 @@ import java.util.Set;
 /**
  * 排版引擎：把整章文本切成视觉行，再按行预算分页。
  * 规则与小程序 utils/text-paginator.js 一致：段首缩进归一化、中文标点禁则、
- * 标题行按放大字号单独算行容量、页预算按标题行高加权。
+ * 标点挤压（相邻标点 / 行末标点只占半格）、标题行按放大字号单独算行容量、
+ * 页预算按标题行高加权。
  */
 public class LayoutEngine {
 
     public static final double HALF_WEIGHT = 0.6;
+    /** 标点挤压后的占位：闭标点右侧空白 / 开标点左侧空白压掉后只占半格 */
+    public static final double SQUEEZE_WEIGHT = 0.5;
     public static final int INDENT_CHARS = 2;
     private static final double PARA_GAP_LINES = 0.32;
     private static final int MAX_PAGES = 500000;
@@ -23,6 +26,14 @@ public class LayoutEngine {
     private static final String NO_START_CHARS = "，。、；：？！）〕］｝〉》」』】”’…·‰％,.;:?!)]}>～~";
     /** 行尾禁则：开引号与开括号不能留在行末 */
     private static final String NO_END_CHARS = "（《〔［｛〈「『【“‘([{<";
+    /** 闭标点：墨迹偏左、右侧留白，可与下一个标点对压 */
+    private static final String CLOSE_PUNCT = "，。、；：？！）〕］｝〉》」』】”’";
+    /** 开标点：墨迹偏右、左侧留白 */
+    private static final String OPEN_PUNCT = "（〔［｛〈《「『【“‘";
+    /** 码位在 0x2E80 以下、但字体里是 1em 字面的全角符号（按汉字占位，不能当半角） */
+    private static final String FULL_WIDTH_PUNCT = "…—―‘’“”‥‰※";
+    /** 实心全角符号：成对相邻时按 1em 字面连排（省略号六点等距、破折号连成一条） */
+    private static final String SOLID_PAIR_CHARS = "…—―";
     private static final Set<Character> SET_NO_START = new HashSet<>();
     private static final Set<Character> SET_NO_END = new HashSet<>();
 
@@ -41,6 +52,10 @@ public class LayoutEngine {
     /** 行容量与行高预算 */
     public static class Capacity {
         public int mCharsPerLine;
+        /** 每行可用宽度（汉字格，含小数）：标点挤压后按实际像素放得下就算 */
+        public float mLineCapacityEm;
+        /** 标题行每行可用宽度（汉字格，含小数） */
+        public float mTitleCapacityEm;
         public float mLinesPerPage;
         public float mLineHeightPx;
         public float mFontSizePx;
@@ -105,7 +120,81 @@ public class LayoutEngine {
 
     /** 单字占用宽度，以一个汉字单元格为 1 */
     public static double charWeight(char c) {
-        return c < 0x2E80 ? HALF_WEIGHT : 1;
+        return c < 0x2E80 && !isFullWidthPunct(c) ? HALF_WEIGHT : 1;
+    }
+
+    /**
+     * 全角标点：码位在 0x2E80 以下但字体里是 1em 字面，必须按一个汉字占位。
+     * 否则省略号 / 破折号会被当成 0.6em 半角，字形越出单元格、六个点挤成一团。
+     */
+    public static boolean isFullWidthPunct(char c) {
+        return FULL_WIDTH_PUNCT.indexOf(c) >= 0;
+    }
+
+    /** 闭标点（墨迹在字格左侧，右侧留白） */
+    public static boolean isClosePunct(char c) {
+        return CLOSE_PUNCT.indexOf(c) >= 0;
+    }
+
+    /** 开标点（墨迹在字格右侧，左侧留白） */
+    public static boolean isOpenPunct(char c) {
+        return OPEN_PUNCT.indexOf(c) >= 0;
+    }
+
+    /** 可压缩占位：闭标点右侧空白或开标点左侧空白，最多压掉 0.5 个汉字格 */
+    public static boolean isSqueezable(char c) {
+        return isClosePunct(c) || isOpenPunct(c);
+    }
+
+    /** 实心全角符号：连续相同时合并成一个渲染单元连排（省略号六点等距、破折号连成一条） */
+    public static boolean isSolidPairChar(char c) {
+        return SOLID_PAIR_CHARS.indexOf(c) >= 0;
+    }
+
+    /**
+     * 行内第 i 字是否挤压：
+     * 1) 与相邻标点挨着（闭标点 + 开标点、或同侧两标点）时两格留白对压；
+     * 2) 行末的标点把朝外的空白让掉 —— 闭标点让右侧、开标点让左侧（行末开标点会被行尾禁则
+     *    推到下一行，但单独成行时仍按挤压后宽度算，避免行宽预算虚高）。
+     *
+     * @param from 行首下标（含）
+     * @param to   行尾下标（不含）
+     */
+    public static boolean isSqueezedAt(String text, int i, int from, int to) {
+        char c = text.charAt(i);
+        if (!isSqueezable(c)) {
+            return false;
+        }
+        if (i == to - 1) {
+            return true;
+        }
+        if (i > from && isSqueezable(text.charAt(i - 1))) {
+            return true;
+        }
+        return i + 1 < to && isSqueezable(text.charAt(i + 1));
+    }
+
+    /** 行内第 i 字的占位（含标点挤压） */
+    public static double unitWeight(String text, int i, int from, int to) {
+        double w = charWeight(text.charAt(i));
+        return isSqueezedAt(text, i, from, to) ? w - SQUEEZE_WEIGHT : w;
+    }
+
+    /** 挤压后的标点贴哪边画：-1 靠左（闭标点墨迹在左）、1 靠右（开标点墨迹在右）、0 居中 */
+    public static int unitAnchor(String text, int i, int from, int to) {
+        if (!isSqueezedAt(text, i, from, to)) {
+            return 0;
+        }
+        return isClosePunct(text.charAt(i)) ? -1 : 1;
+    }
+
+    /** 一行 [from, to) 的排版宽度（标点挤压后） */
+    public static double lineWidth(String text, int from, int to) {
+        double w = 0;
+        for (int i = from; i < to; i++) {
+            w += unitWeight(text, i, from, to);
+        }
+        return w;
     }
 
     public static boolean isNoLineStart(char c) {
@@ -211,6 +300,8 @@ public class LayoutEngine {
 
         // 下限只到 2 字 / 1 行：超大字号下按真实像素算，硬下限会把正文撑出屏幕
         cap.mCharsPerLine = Math.max(2, (int) Math.floor(cap.mContentWidthPx / charWidthPx));
+        // 行宽预算按真实像素折算成「汉字格」（含小数）：标点挤压省出来的空白可以多吃进半格
+        cap.mLineCapacityEm = Math.max(2f, cap.mContentWidthPx / charWidthPx);
         cap.mLinesPerPage = Math.max(1f, cap.mContentHeightPx / cap.mLineHeightPx);
         cap.mParaGapPx = (float) (PARA_GAP_LINES * cap.mLineHeightPx);
         cap.mPyFontSizePx = rpxToPx(Math.max(11f, Math.round(fontSizeRpx * cap.mPyRatio)), windowWidthPx);
@@ -221,6 +312,8 @@ public class LayoutEngine {
         cap.mTitleFontSizePx = rpxToPx(titleFsRpx, windowWidthPx);
         cap.mTitleCharsPerLine = Math.max(1,
                 (int) Math.floor(cap.mContentWidthPx / (cap.mTitleFontSizePx * cap.mCellEm)));
+        cap.mTitleCapacityEm = Math.max(1f,
+                cap.mContentWidthPx / (cap.mTitleFontSizePx * cap.mCellEm));
         cap.mTitleLineHeightPx = cap.mLineHeightPx * cap.mTitleScale;
         cap.mTitlePyFontSizePx = rpxToPx(Math.max(11f, Math.round(titleFsRpx * cap.mPyRatio)), windowWidthPx);
 
@@ -248,6 +341,8 @@ public class LayoutEngine {
             return lines;
         }
         int cpl = Math.max(2, cap.mCharsPerLine);
+        double lineCap = cap.mLineCapacityEm > 0 ? cap.mLineCapacityEm : cpl;
+        double titleCap = cap.mTitleCapacityEm > 0 ? cap.mTitleCapacityEm : cpl;
         int rawIndent = indentOverride >= 0 ? indentOverride : cap.mIndentChars;
         int indent = Math.min(rawIndent, Math.max(0, cpl - 1));
         int titleCpl = Math.max(1, cap.mTitleCharsPerLine > 0 ? cap.mTitleCharsPerLine : cpl);
@@ -287,17 +382,16 @@ public class LayoutEngine {
             int lineStart = bodyStart;
             int guard = 0;
             while (lineStart < paraEnd && guard++ < n + 8) {
-                int lineCpl = isTitle ? titleCpl : cpl;
-                int limit = Math.max(1, lineCpl - (isNeedIndent ? indent : 0));
+                double lineCapEm = isTitle ? titleCap : lineCap;
+                double limit = Math.max(1, lineCapEm - (isNeedIndent ? indent : 0));
 
+                // 贪心填满：按「含标点挤压」的宽度算，行末标点只占半格
                 int b = lineStart;
-                double w = 0;
                 while (b < paraEnd) {
-                    double cw = charWeight(text.charAt(b));
-                    if (b > lineStart && w + cw > limit + 1e-9) {
+                    double cw = lineWidth(text, lineStart, b + 1);
+                    if (b > lineStart && cw > limit + 1e-9) {
                         break;
                     }
-                    w += cw;
                     b++;
                 }
 
@@ -315,20 +409,19 @@ public class LayoutEngine {
                 // 行尾禁则：开括号/开引号不留在行末
                 if (b - 1 > lineStart && isNoLineEnd(text.charAt(b - 1))) {
                     b -= 1;
-                    w = width(text, lineStart, b);
                 }
 
                 int end = b;
                 int hang = 0;
-                // 行首禁则：整串标点挂到上一行末，挂不上就把最后一个汉字一起推到下一行
+                // 行首禁则：整串标点按挤压后的宽度挂到上一行末；仍放不下才追い出し
                 if (isNoLineStart(text.charAt(b))) {
                     int runEnd = b;
                     while (runEnd < paraEnd && isNoLineStart(text.charAt(runEnd))) {
                         runEnd++;
                     }
-                    double runW = width(text, b, runEnd);
+                    double runW = lineWidth(text, lineStart, runEnd);
                     boolean isCanHang = runEnd >= paraEnd || !isNoLineStart(text.charAt(runEnd));
-                    if (isCanHang && w + runW <= limit + 1e-9) {
+                    if (isCanHang && runW <= limit + 1e-9) {
                         end = runEnd;
                         hang = runEnd - b;
                     } else {
@@ -366,14 +459,6 @@ public class LayoutEngine {
             trailing++;
         }
         return new Line(start, end, indent, isParaEnd, Math.max(extraHang, trailing), isTitle);
-    }
-
-    private static double width(String text, int from, int to) {
-        double w = 0;
-        for (int k = from; k < to; k++) {
-            w += charWeight(text.charAt(k));
-        }
-        return w;
     }
 
     /** 按行预算分页，页只存字符区间与行区间，不复制全文 */

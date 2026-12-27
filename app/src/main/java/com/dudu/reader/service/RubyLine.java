@@ -20,14 +20,18 @@ public class RubyLine {
         public final boolean mIsRuby;
         public final boolean mIsMulti;
         public final float mWidthEm;
+        /** 挤压后的标点贴哪边画：-1 靠左、1 靠右、0 居中（未挤压） */
+        public final int mAnchor;
 
-        Unit(String text, String pinyin, int pos, boolean isRuby, boolean isMulti, float widthEm) {
+        Unit(String text, String pinyin, int pos, boolean isRuby, boolean isMulti, float widthEm,
+             int anchor) {
             mText = text;
             mPinyin = pinyin;
             mPos = pos;
             mIsRuby = isRuby;
             mIsMulti = isMulti;
             mWidthEm = widthEm;
+            mAnchor = anchor;
         }
     }
 
@@ -88,7 +92,8 @@ public class RubyLine {
                 if (seg.mIsRuby) {
                     // 注音片段按单字产出，跨行不会拆分
                     if (seg.mPos >= def.mStart && seg.mPos < def.mEnd) {
-                        units.add(new Unit(seg.mText, seg.mPinyin, seg.mPos, true, seg.mIsMulti, cap.mCellEm));
+                        units.add(new Unit(seg.mText, seg.mPinyin, seg.mPos, true, seg.mIsMulti,
+                                cap.mCellEm, 0));
                     }
                     continue;
                 }
@@ -100,14 +105,15 @@ public class RubyLine {
                         continue;
                     }
                     String ch = String.valueOf(seg.mText.charAt(k));
-                    boolean isHalf = seg.mText.charAt(k) < 0x2E80;
-                    float w = cap.mCellEm * (isHalf ? (float) LayoutEngine.HALF_WEIGHT : 1f);
-                    units.add(new Unit(ch, "", pos, false, false, w));
+                    float w = cap.mCellEm * (float) LayoutEngine.charWeight(seg.mText.charAt(k));
+                    units.add(new Unit(ch, "", pos, false, false, w, 0));
                 }
             }
             if (units.isEmpty()) {
                 continue;
             }
+            units = mergeSolidPairs(units, cap);
+            applySqueeze(units, cap);
             int linkChapter = -1;
             if (cursor != null) {
                 TocLinks.Link link = cursor.at(chapterBase + def.mStart, chapterBase + def.mEnd);
@@ -119,5 +125,79 @@ public class RubyLine {
                     def.mIsTitle, def.mIsParaEnd, def.mStart, def.mEnd, linkChapter));
         }
         return out;
+    }
+
+    /**
+     * 标点挤压：行末标点、与相邻标点挨着的标点，把右侧/左侧空白让掉半格，
+     * 并让闭标点贴左、开标点贴右画 —— 与 LayoutEngine.lineWidth 的预算口径一致。
+     */
+    private static void applySqueeze(List<Unit> units, LayoutEngine.Capacity cap) {
+        int size = units.size();
+        char[] chars = new char[size];
+        for (int i = 0; i < size; i++) {
+            String t = units.get(i).mText;
+            chars[i] = t.length() == 1 ? t.charAt(0) : 0;
+        }
+        String line = new String(chars);
+        for (int i = 0; i < size; i++) {
+            Unit u = units.get(i);
+            if (u.mIsRuby || u.mText.length() != 1) {
+                continue;
+            }
+            if (!LayoutEngine.isSqueezedAt(line, i, 0, size)) {
+                continue;
+            }
+            float w = cap.mCellEm * (float) LayoutEngine.unitWeight(line, i, 0, size);
+            units.set(i, new Unit(u.mText, u.mPinyin, u.mPos, false, false, w,
+                    LayoutEngine.unitAnchor(line, i, 0, size)));
+        }
+    }
+
+    /**
+     * 实心符号连排：连续相同的「…」「—」并成一个单元格，按字形自身的 1em 步进画。
+     * 注音单元格比字面宽 0.24em，两个「…」各占一格、各自居中时，跨字界那一跳会比
+     * 字内点距多出 0.24em（六个点看着不均）；并成一格后字形按 1em 连排，六个点等距。
+     */
+    private static List<Unit> mergeSolidPairs(List<Unit> units, LayoutEngine.Capacity cap) {
+        boolean isAny = false;
+        for (int i = 0; i + 1 < units.size(); i++) {
+            if (isSameSolid(units.get(i), units.get(i + 1))) {
+                isAny = true;
+                break;
+            }
+        }
+        if (!isAny) {
+            return units;
+        }
+        List<Unit> out = new ArrayList<>(units.size());
+        int i = 0;
+        while (i < units.size()) {
+            Unit first = units.get(i);
+            int j = i + 1;
+            while (j < units.size() && isSameSolid(first, units.get(j))) {
+                j++;
+            }
+            int run = j - i;
+            if (run < 2) {
+                out.add(first);
+                i++;
+                continue;
+            }
+            StringBuilder text = new StringBuilder();
+            for (int k = i; k < j; k++) {
+                text.append(units.get(k).mText);
+            }
+            out.add(new Unit(text.toString(), "", first.mPos, false, false,
+                    cap.mCellEm * run, 0));
+            i = j;
+        }
+        return out;
+    }
+
+    /** 两个单元是否是同一个实心全角符号（… 或 —） */
+    private static boolean isSameSolid(Unit a, Unit b) {
+        return !a.mIsRuby && !b.mIsRuby && a.mText.length() == 1
+                && a.mText.equals(b.mText)
+                && LayoutEngine.isSolidPairChar(a.mText.charAt(0));
     }
 }

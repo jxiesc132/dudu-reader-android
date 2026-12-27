@@ -268,9 +268,25 @@ public class RubyTextView extends View {
                     drawMultiUnderline(canvas, unit.mPinyin, centerX, pyBaseline);
                 }
             }
-            canvas.drawText(unit.mText, centerX, charBaseline, mCharPaint);
+            drawChar(canvas, unit, x, cellWidth, centerX, charBaseline);
             x += cellWidth + gap;
         }
+    }
+
+    /**
+     * 画一个汉字格：挤压后的标点贴边画（闭标点贴左、开标点贴右），其余居中。
+     * 挤压只去掉标点一侧的空白，字形本身的左侧/右侧边距保持不变。
+     */
+    private void drawChar(Canvas canvas, RubyLine.Unit unit, float x, float cellWidth,
+                          float centerX, float baseline) {
+        if (unit.mAnchor == 0) {
+            canvas.drawText(unit.mText, centerX, baseline, mCharPaint);
+            return;
+        }
+        mCharPaint.setTextAlign(unit.mAnchor < 0 ? Paint.Align.LEFT : Paint.Align.RIGHT);
+        float drawX = unit.mAnchor < 0 ? x : x + cellWidth;
+        canvas.drawText(unit.mText, drawX, baseline, mCharPaint);
+        mCharPaint.setTextAlign(Paint.Align.CENTER);
     }
 
     /** 先画本行的朗读高亮底色，再画文字，避免底色盖住已画好的字 */

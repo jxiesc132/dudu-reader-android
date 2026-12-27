@@ -2,9 +2,31 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.8.2 正式版，2026-12-27）
+## 当前状态（v1.8.3 正式版，2026-12-27）
 
-`bash tools/check.sh` 全绿（10 套 / 2696 条断言，失败 0）。v1.8.2 改动见下方「v1.8.2 变更」；v1.7 的语速/停顿、常亮、高亮与短句合并在真机（HONOR 300 Pro，Android 17）已复验（第13章跨页到第14章共 128 句，`produced no audio` 0 条、0 秒音频 0 条）。
+`bash tools/check.sh` 全绿（10 套 / 2746 条断言，失败 0）。v1.8.3 改动见下方「v1.8.3 变更」；v1.8.2 的章节表合并管线已在真机复验（满唐 634 章含「第五十章 勿论真假」、终宋 1367 章含 23 个番外篇、绍宋 mobi 437 章含番外 1/2）。
+
+### v1.8.3 变更（2026-12-27）
+
+- **省略号 / 破折号不再当半角**：`charWeight` 原按 `c < 0x2E80 ? 0.6 : 1` 判宽，U+2026「…」= 0x2026 被当 0.6em，可 CJK 字体里「…」是 1em 字面（Noto Serif CJK 墨迹 111..889，三点 cx 167/500/833）→ 单元格 0.6em、字形越出字界，跨字界点距 9.5px vs 字内 36.3px，看着就是「前三点最后一点和后三点第一点挨太近」。新增 `FULL_WIDTH_PUNCT = "…—―‘’“”‥‰※"`（`isFullWidthPunct`），这些码位在 0x2E80 以下但字体里是 1em，一律按一个汉字占位 → 六个点等距（`……` 宽 2.0，跨字界不挤）
+- **标点挤压（`SQUEEZE_WEIGHT = 0.5`）**：把标点一侧的空白让掉半格，`LayoutEngine` 新增
+  - `CLOSE_PUNCT = "，。、；：？！）〕］｝〉》」』】”’"`（墨迹在左、右侧留白）、`OPEN_PUNCT = "（〔［｛〈《「『【“‘"`（墨迹在右、左侧留白）
+  - `isSqueezedAt(text, i, from, to)`：可挤标点且（行末 `i == to-1`，或左邻/右邻也是可挤标点）→ 挤压
+  - `unitWeight`（挤后 `charWeight - 0.5`）、`unitAnchor`（闭标点 -1 贴左画、开标点 +1 贴右画、未挤 0 居中）、`lineWidth(text, from, to)`
+  - 效果：`：“` = 1.0 格（原来 2 格）、`。”` = 1.0 格（原来 2 格）、`……` = 2.0 格、`甲，乙` = 3.0 格（单标点不挤）、`甲乙，` 行末 = 2.5 格
+- **行末标点留在上一行**：`wrapLines` 贪心填满从「逐字累加 `charWeight`」改成「`lineWidth(text, lineStart, b+1) <= limit`」，`Capacity` 新增分数行宽 `mLineCapacityEm` / `mTitleCapacityEm`（= `contentWidthPx / charWidthPx`，如 7.95 格）；行末逗号只占半格，原来要「追い出し」到下一行的逗号（连带上一个汉字）现在能留在上一行，行首禁则的 `runW` 也按 `lineWidth` 算，`hang` 是挂上去的标点个数
+- **渲染端同步**：`RubyLine.Unit` 新增 `mAnchor`，`RubyLine.applySqueeze` 把整行拼成 char 串调 `LayoutEngine.isSqueezedAt/unitWeight/unitAnchor` 重算宽度与锚点；`RubyTextView.drawChar` 按锚点用 `Paint.Align.LEFT/RIGHT` 贴边画（闭标点贴左、开标点贴右），画完恢复 `CENTER`；`calcGap` / `hitInLine` / `drawLineHighlight` 自动吃新 `mWidthEm`，未改
+- **实心符号连排（修省略号跨字界跳距）**：注音单元格 1.24em 比「…」字形 1em 宽 0.24em，两个「…」各自在格内居中时，跨字界那一跳 = 1em + 0.24em（真机实测 64px vs 字内 36.5px，看着就是「前三点最后一点和后三点第一点挨太近」）。`LayoutEngine` 新增 `SOLID_PAIR_CHARS = "…—―"` + `isSolidPairChar`，`RubyLine.mergeSolidPairs` 把行内连续 ≥2 个相同实心符号并成一个 `Unit`（`mText = "……"`、`mWidthEm = cellEm * run`、`mAnchor = 0`），字形按字体自身 1em 步进连排、两端对齐 gap 只加在单元之间 → 六个点等距（36/37px）；`lineWidth` 预算口径不变（2 个 1em = 2em），排版差分无需改；`RubyTextView` 多字单元仍居中画，`calcGap / hitInLine / drawLineHighlight` 按 `mWidthEm` 自动吃新宽度
+- **小程序端同口径**：`utils/text-paginator.js` 增 `SQUEEZE_WEIGHT / CLOSE_PUNCT / OPEN_PUNCT / FULL_WIDTH_PUNCT_CODES / SOLID_PAIR_CHARS`、`isClosePunct / isOpenPunct / isSqueezable / isSqueezedAt / unitWeight / unitAnchor / lineWidth / isSolidPairChar`，`calcCapacity` 返回 `lineCapacityEm / titleCapacityEm`，`wrapLines` 用 `lineWidth`；`pages/reader/reader.js` 的 `flattenSegments` 改用 `paginator.charWeight(codePointAt(0))`、新增 `squeezeLine(units, cellEm)` 与 `mergeSolidPairs(units, cellEm)` 在 `buildView` 里对每行调用；`tools/self-check.js` 5 处行宽断言改成 `lineWidth + lineCapacityEm`，新增 8 条挤压断言 + 3 条连排断言（544 → 548 通过 / 0 失败）
+- **自检**：`RenderCheck` 每个用例加 `checkSqueeze`（渲染单元 `mWidthEm` 之和 == `LayoutEngine.lineWidth * cellEm`，每个单元 `mAnchor` == `LayoutEngine.unitAnchor`；多字单元按 `mText.length()` 推进、校验同符号连排 `mAnchor == 0` 且 `mWidthEm == cellEm * 长度`）；`LayoutCheck` 711 条差分（700 layout + 11 title）仍 0 失败，`bash tools/check.sh` 10 套 2746 条全绿（注音 120 / 排版 711 / 渲染 250 / 书架与解析 176 / 书签与生字本 64 / 多格式 23 / MOBI 42 / 朗读 142 / 朗读并发 28 / 翻页几何 1190）
+- **实测**：814 个（字号 × 注音档 × 文本）行 `Σ mWidthEm == lineWidth * cellEm` mismatch 0；满唐 epub 30 章 17088 行 `over=0`，整本 634 章 587097 行 `wrapMs=220`，非段末行 13141 行平均余量 0.991 em（集中在 0.5~1.0 em，无异常大 gap）；几何验证行末逗号压到 0.5 格后单元 `x=[325,335]`（avail=335）贴左画、墨迹落在页边内
+- **真机状态（2026-12-27，HONOR 300 Pro `AB8DUT4B20000347`）**：新包 `edce4abdedc8ae11c2d74475fbd6b9bb` 于 13:27 装包成功（`pm install -r -i com.huawei.appmarket /data/local/tmp/dudu-v183b.apk` → `Success`，`lastUpdateTime=2026-12-27 13:27:00`，`versionCode 13 / 1.8.3`）。造测试 TXT（`我……不知道……了。` / `他走了——再也没回来。` / `她说：“你去哪儿了？”他说：“我……没去哪儿。”` / `然后。又说：“好。”`）导入阅读页逐行量墨迹：
+  - **省略号六点等距**：三处 `……` 六点 cx 分别 567.5 / 604.0 / 640.5 / 677.5 / 714.0 / 750.5、248.5 / 285.0 / 321.5 / 358.5 / 395.0 / 431.5、438.5 / 475.0 / 511.5 / 548.5 / 585.0 / 621.5 → 相邻间距 **36.5 / 36.5 / 37.0 / 36.5 / 36.5 px**，跨字界跳距（旧 64px）已消失
+  - **破折号连排**：`他走了——` 行两段横线 919..1013 与 1029..1123（各 95px、间隙 15px、中心距 110px = 1em 步进）
+  - **挤压**：`她说：“你去` 行按单元格位核 `：` cell 667.7..736.5 贴左（墨迹 716..730）、`“` cell 762.7..831.5 贴右（786..821），两单元合计 137.6px = **1 格**；`？”`（594..643 + 671..705）、`。”`（356..378 + 419..453）同；行末 `：` 落在 1138..1152 顶到页边
+  - **整行 10 行对照**：用 `BabelStoneHan.ttf`（设备 `/sdcard/Download/` 里导入的字体，汉字位图 IoU 0.96~0.98 vs NotoSerifCJK 0.15~0.54；`RubyLine` 单元宽 × `cellEm` + `calcGap` 两端对齐 gap 重算）逐行仿真，字形包围盒与实测最大偏差 1~3 px
+  - 说明：早前离线仿真用的 `NotoSerifCJK-Regular.ttc` 并不是设备实际字体（`：` 墨迹偏移 JP 48 / SC 19 vs 实际 49），所以那 54px 差值来自字体选错，与 gap / cellEm 无关
+- **版本**：`versionCode 13` / `versionName 1.8.3`
 
 ### v1.8.2 变更（2026-12-27）
 
@@ -192,11 +214,11 @@
 
 ```bash
 bash tools/build-apk.sh      # 调试包
-bash tools/build-release.sh  # 正式签名包（v1.8.2）
+bash tools/build-release.sh  # 正式签名包（v1.8.3）
 ```
 
 调试包产物：`app/build/outputs/apk/debug/app-debug.apk`（约 89 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
-正式包产物：`build/dudu-reader-release.apk`（42,785,448 B，`versionCode 12` / `versionName 1.8.2`，md5 `61beedf23ab754bf3ae76024e40fcd27`；只含 arm64-v8a，release 走 R8）。
+正式包产物：`build/dudu-reader-release.apk`（42,801,832 B，`versionCode 13` / `versionName 1.8.3`，md5 `edce4abdedc8ae11c2d74475fbd6b9bb`；只含 arm64-v8a，release 走 R8）。
 正式签名：`D:/workbuddy/dudu-release/dudu-release.jks`（RSA 4096，有效期 30 年，不入库），
 密码在仓库根 `keystore.properties`（已被 `.gitignore` 忽略）；`dudu-lineage.bin` 记录「调试签名 → 发布签名」轮换，
 Android 13+ 用发布签名、Android 7~12 沿用调试签名，所以已装的调试版可直接覆盖升级（保留数据）。
