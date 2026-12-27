@@ -390,6 +390,7 @@ public class ServiceCheck {
                 && "none".equals(Theme.PAGE_ANIMS[2]));
 
         checkTocLinks(tmp);
+        checkTocLayout();
         checkTypoFix(tmp);
         checkChapterTable(tmp);
         checkChapterRefine(tmp);
@@ -485,6 +486,102 @@ public class ServiceCheck {
         String realDir = "D:/workbuddy/小程序/测试书";
         checkRealToc(realDir + "/进击的智人.mobi", 30, true);
         checkRealToc(realDir + "/金庸作品全集（新修版）（全36册） (金庸作品集).mobi", 100, false);
+    }
+
+    /**
+     * 书内目录条目的排版：整条折行、不缩进、末行留箭头位、分页不拆条目。
+     * 用《大国航空》卷首目录的形状造合成书（长条目 18 字、每条之间空行）。
+     */
+    private static void checkTocLayout() {
+        String[] titles = new String[9];
+        titles[0] = "第七百五十二章 男子汉该喝的东西";
+        titles[1] = "第七百五十三章 约尔什";
+        titles[2] = "第七百五十四章 酒场上的战斗";
+        titles[3] = "第七百五十五章 全部趴下";
+        titles[4] = "第七百五十六章 拖延的会议";
+        titles[5] = "第七百七十五章 强大的国防是买不来的";
+        titles[6] = "第八百七十四章 歼十五";
+        titles[7] = "第八百七十五章 新的时代";
+        titles[8] = "第八百七十六章 大国航空";
+        StringBuilder b = new StringBuilder();
+        for (String t : titles) {
+            b.append(t).append('\n').append('\n');
+        }
+        String tocText = b.toString();
+        // 造章节表：每条目录一行，起点放在目录之后
+        List<Chapter> chapters = new ArrayList<>();
+        chapters.add(new Chapter(ChapterBuilder.FRONT_TOC_TITLE, 0, tocText.length()));
+        int p = tocText.length();
+        for (String t : titles) {
+            chapters.add(new Chapter(t, p, p + t.length()));
+            p += t.length();
+        }
+        List<TocLinks.Link> links = TocLinks.build(tocText, chapters);
+        ok("目录条目长度不设上限：18 字条目也成链接", links.size() == titles.length,
+                "links=" + links.size());
+
+        // 真机设置：1224 宽 / 68rpx / 注音中频 / 行距 1.6 / 左右 65px
+        LayoutEngine.Capacity cap = LayoutEngine.calcCapacity(1224, 68, 76, 2400, 3, 1.6f, true, 65f);
+        List<int[]> ranges = new ArrayList<>();
+        for (TocLinks.Link l : links) {
+            ranges.add(new int[]{l.mStart, l.mEnd});
+        }
+        List<LayoutEngine.Line> lines = LayoutEngine.wrapLines(tocText, cap, -1, false, false, 1,
+                ranges);
+        boolean isNoIndent = true;
+        boolean isBlockOk = true;
+        boolean isTailFits = true;
+        for (int k = 0; k < ranges.size(); k++) {
+            int first = -1;
+            int last = -1;
+            for (int i = 0; i < lines.size(); i++) {
+                LayoutEngine.Line l = lines.get(i);
+                if (l.mLinkId == k) {
+                    if (first < 0) {
+                        first = i;
+                    }
+                    last = i;
+                    isNoIndent &= l.mIndent == 0;
+                }
+            }
+            isBlockOk &= first >= 0 && last > first && lines.get(last).mEnd == ranges.get(k)[1];
+            double w = LayoutEngine.lineWidth(tocText, lines.get(last).mStart, lines.get(last).mEnd);
+            isTailFits &= w <= cap.mLineCapacityEm * cap.mCellEm - 1.5 + 1e-6;
+        }
+        ok("目录条目不缩进", isNoIndent);
+        ok("目录条目折成多行且末行收到条目末尾", isBlockOk);
+        ok("目录条目末行留出箭头位（≤ 行宽 - 1.5 字）", isTailFits);
+        // 章号 + 章名两段都放得下时，断在标题空格处（空格本身不画）
+        LayoutEngine.Line l0 = null;
+        for (LayoutEngine.Line l : lines) {
+            if (l.mLinkId == 0) {
+                l0 = l;
+                break;
+            }
+        }
+        ok("目录条目在标题空格处断行", l0 != null
+                && "第七百五十二章".equals(tocText.substring(l0.mStart, l0.mEnd))
+                && !l0.mIsParaEnd,
+                l0 == null ? "null" : tocText.substring(l0.mStart, l0.mEnd));
+        // 18 字长条目（章名一行放不下）只拆两行，第二行收到条目末尾
+        int n775 = 0;
+        for (LayoutEngine.Line l : lines) {
+            if (l.mLinkId == 5) {
+                n775++;
+            }
+        }
+        ok("18 字长条目拆成两行", n775 == 2, "lines=" + n775);
+
+        // 分页：条目块不拆到两页
+        List<LayoutEngine.Page> pages = LayoutEngine.splitPages(tocText, cap, lines);
+        boolean isPageOk = true;
+        for (int i = 1; i < pages.size(); i++) {
+            LayoutEngine.Page page = pages.get(i);
+            LayoutEngine.Line prev = lines.get(page.mLineFrom - 1);
+            LayoutEngine.Line next = lines.get(page.mLineFrom);
+            isPageOk &= prev.mLinkId < 0 || prev.mLinkId != next.mLinkId;
+        }
+        ok("分页不拆目录条目（同一条目不跨页）", isPageOk, "pages=" + pages.size());
     }
 
     private static void checkRealToc(String path, int minLinks, boolean isJinzhi) {

@@ -338,7 +338,11 @@ public class RubyTextView extends View {
         return isTitle ? Typeface.create(mTypeface, Typeface.BOLD) : mTypeface;
     }
 
-    /** 书内目录页条目：整行左对齐单行文字 + 右箭头，底部一条细分隔线 */
+    /**
+     * 书内目录页条目：整条左对齐单行文字 + 右箭头，底部一条细分隔线。
+     * 一条目录被折成多行时，前面几行只画文字（无箭头、无分隔线），
+     * 只有最后一行带箭头与分隔线 —— 否则一条目录会被画成好几条链接。
+     */
     private void drawLinkLine(Canvas canvas, RubyLine line, float left, float avail, float top,
                               float lineHeight, LayoutEngine.Capacity cap) {
         mLinkPaint.setTextSize(cap.mFontSizePx);
@@ -349,10 +353,14 @@ public class RubyTextView extends View {
             label.append(unit.mText);
         }
         String text = label.toString();
-        float maxTextWidth = Math.max(0f, avail - mLinkPaint.measureText(LINK_ARROW));
+        float maxTextWidth = line.mIsLinkTail
+                ? Math.max(0f, avail - mLinkPaint.measureText(LINK_ARROW)) : avail;
         String shown = ellipsize(text, maxTextWidth);
         float baseline = top + lineHeight - mCharMetrics.descent;
         canvas.drawText(shown, left, baseline, mLinkPaint);
+        if (!line.mIsLinkTail) {
+            return;
+        }
         float textWidth = mLinkPaint.measureText(shown);
         canvas.drawText(LINK_ARROW, left + textWidth, baseline, mLinkPaint);
         float lineY = top + lineHeight - 1f;

@@ -45,9 +45,11 @@ public class RubyLine {
     public final int mEnd;
     /** 书内目录页链接指向的章下标，非链接行为 -1 */
     public final int mLinkChapterIndex;
+    /** 本行是某条目录条目的最后一行：箭头与下划线画在这一行，前面的折行只画文字 */
+    public final boolean mIsLinkTail;
 
     RubyLine(List<Unit> units, boolean isJustify, float indentEm, boolean isTitle,
-             boolean isParaEnd, int start, int end, int linkChapterIndex) {
+             boolean isParaEnd, int start, int end, int linkChapterIndex, boolean isLinkTail) {
         mUnits = units;
         mIsJustify = isJustify;
         mIndentEm = indentEm;
@@ -56,6 +58,7 @@ public class RubyLine {
         mStart = start;
         mEnd = end;
         mLinkChapterIndex = linkChapterIndex;
+        mIsLinkTail = isLinkTail;
     }
 
     /**
@@ -115,14 +118,18 @@ public class RubyLine {
             units = mergeSolidPairs(units, cap);
             applySqueeze(units, cap);
             int linkChapter = -1;
+            boolean isLinkTail = true;
             if (cursor != null) {
                 TocLinks.Link link = cursor.at(chapterBase + def.mStart, chapterBase + def.mEnd);
                 if (link != null) {
                     linkChapter = link.mChapterIndex;
+                    // 一条目录被折成多行时，只有最后一行带箭头与下划线（行偏移是章内的，要加章起点）
+                    int nextStart = i + 1 < lines.size() ? lines.get(i + 1).mStart : -1;
+                    isLinkTail = nextStart < 0 || chapterBase + nextStart >= link.mEnd;
                 }
             }
             out.add(new RubyLine(units, linkChapter < 0 && !def.mIsParaEnd, def.mIndent * cap.mCellEm,
-                    def.mIsTitle, def.mIsParaEnd, def.mStart, def.mEnd, linkChapter));
+                    def.mIsTitle, def.mIsParaEnd, def.mStart, def.mEnd, linkChapter, isLinkTail));
         }
         return out;
     }

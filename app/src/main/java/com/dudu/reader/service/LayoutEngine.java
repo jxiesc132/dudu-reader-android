@@ -34,6 +34,8 @@ public class LayoutEngine {
     private static final String FULL_WIDTH_PUNCT = "…—―‘’“”‥‰※";
     /** 实心全角符号：成对相邻时按 1em 字面连排（省略号六点等距、破折号连成一条） */
     private static final String SOLID_PAIR_CHARS = "…—―";
+    /** 书内目录链接行尾「 ›」箭头占的宽度（汉字格）：半角空格 0.5 + 箭头 1.0 */
+    private static final double LINK_ARROW_EM = 1.5;
     private static final Set<Character> SET_NO_START = new HashSet<>();
     private static final Set<Character> SET_NO_END = new HashSet<>();
 
@@ -84,14 +86,22 @@ public class LayoutEngine {
         public final boolean mIsParaEnd;
         public final int mHang;
         public final boolean mIsTitle;
+        /** 本行属于书内目录页第几条链接（按链接区间下标），不在目录条目内为 -1 */
+        public final int mLinkId;
 
         Line(int start, int end, int indent, boolean isParaEnd, int hang, boolean isTitle) {
+            this(start, end, indent, isParaEnd, hang, isTitle, -1);
+        }
+
+        Line(int start, int end, int indent, boolean isParaEnd, int hang, boolean isTitle,
+             int linkId) {
             mStart = start;
             mEnd = end;
             mIndent = indent;
             mIsParaEnd = isParaEnd;
             mHang = hang;
             mIsTitle = isTitle;
+            mLinkId = linkId;
         }
     }
 
@@ -336,6 +346,18 @@ public class LayoutEngine {
      */
     public static List<Line> wrapLines(String text, Capacity cap, int indentOverride,
                                        boolean isContinued, boolean isTitleFirst, int titleParagraphs) {
+        return wrapLines(text, cap, indentOverride, isContinued, isTitleFirst, titleParagraphs, null);
+    }
+
+    /**
+     * 把整章文本切成视觉行，并标记书内目录页条目。
+     *
+     * @param linkStarts 书内目录链接的章内区间（升序、互不重叠，每条 [start, end) 是一条目录）；
+     *                   落在区间内的行记下 mLinkId = 该条下标，渲染时整条只画一行链接
+     */
+    public static List<Line> wrapLines(String text, Capacity cap, int indentOverride,
+                                       boolean isContinued, boolean isTitleFirst, int titleParagraphs,
+                                       List<int[]> linkStarts) {
         List<Line> lines = new ArrayList<>();
         if (text == null || text.isEmpty()) {
             return lines;
@@ -378,6 +400,16 @@ public class LayoutEngine {
 
             boolean isTitle = isTitleFirst && !isContinued && paraCount < titleParas;
             paraCount++;
+            int linkId = linkIdAt(linkStarts, bodyStart);
+            if (linkId >= 0) {
+                // 目录条目不缩进：链接行按自然字距整串绘制（不注音），一格就是一个字号宽
+                double full = (isTitle ? titleCap : lineCap) * cap.mCellEm;
+                addLinkLines(lines, text, bodyStart, paraEnd, full, Math.max(1, full - LINK_ARROW_EM),
+                        linkId);
+                isFirstParagraph = false;
+                p = paraEnd;
+                continue;
+            }
             boolean isNeedIndent = indent > 0 && !(isContinued && isFirstParagraph) && !isTitle;
             int lineStart = bodyStart;
             int guard = 0;
@@ -398,10 +430,12 @@ public class LayoutEngine {
                 if (b >= paraEnd) {
                     // 段落末行也要避免行尾留开括号
                     if (b - 1 > lineStart && isNoLineEnd(text.charAt(b - 1))) {
-                        lines.add(makeLine(text, lineStart, b - 1, isNeedIndent ? indent : 0, false, 0, isTitle));
-                        lines.add(makeLine(text, b - 1, b, 0, true, 0, isTitle));
+                        lines.add(makeLine(text, lineStart, b - 1, isNeedIndent ? indent : 0, false, 0,
+                                isTitle, linkId));
+                        lines.add(makeLine(text, b - 1, b, 0, true, 0, isTitle, linkId));
                     } else {
-                        lines.add(makeLine(text, lineStart, b, isNeedIndent ? indent : 0, true, 0, isTitle));
+                        lines.add(makeLine(text, lineStart, b, isNeedIndent ? indent : 0, true, 0,
+                                isTitle, linkId));
                     }
                     break;
                 }
@@ -441,7 +475,8 @@ public class LayoutEngine {
                 if (end <= lineStart) {
                     end = lineStart + 1;
                 }
-                lines.add(makeLine(text, lineStart, end, isNeedIndent ? indent : 0, false, hang, isTitle));
+                lines.add(makeLine(text, lineStart, end, isNeedIndent ? indent : 0, false, hang,
+                        isTitle, linkId));
                 lineStart = end;
                 isNeedIndent = false;
             }
@@ -452,13 +487,90 @@ public class LayoutEngine {
         return lines;
     }
 
+    /**
+     * 书内目录条目的折行：链接行按自然字距整串绘制（不注音、不占注音格），
+     * 一行能放的字比正文多；末行要给「 ›」箭头留位，所以整条放不下箭头时分两行，
+     * 优先断在标题空格处（「第七百五十二章」/「男子汉该喝的东西 ›」），否则均分。
+     *
+     * @param full 一行可用宽度（汉字格，按自然字距）
+     * @param tail 末行可用宽度（已扣掉箭头）
+     */
+    private static void addLinkLines(List<Line> lines, String text, int start, int end,
+                                     double full, double tail, int linkId) {
+        int pos = start;
+        while (true) {
+            double rest = lineWidth(text, pos, end);
+            if (rest <= tail + 1e-9) {
+                lines.add(makeLine(text, pos, end, 0, true, 0, false, linkId));
+                return;
+            }
+            int sp = spaceIn(text, pos, end);
+            if (sp > pos && sp + 1 < end && lineWidth(text, pos, sp) <= full + 1e-9
+                    && lineWidth(text, sp + 1, end) <= tail + 1e-9) {
+                // 标题空格处断开：章号与章名各占一行，空格本身不画
+                lines.add(makeLine(text, pos, sp, 0, false, 0, false, linkId));
+                lines.add(makeLine(text, sp + 1, end, 0, true, 0, false, linkId));
+                return;
+            }
+            // 一行放得下整条但放不下箭头：对半分，免得末行只剩一两个字
+            double first = rest <= full + 1e-9 ? rest / 2 : full;
+            int k = pos;
+            while (k < end && lineWidth(text, pos, k + 1) <= first + 1e-9) {
+                k++;
+            }
+            if (k <= pos) {
+                k = pos + 1;
+            }
+            lines.add(makeLine(text, pos, k, 0, false, 0, false, linkId));
+            pos = k;
+        }
+    }
+
+    /** 标题里第一个空格的下标（章号与章名之间），没有返回 -1 */
+    private static int spaceIn(String text, int from, int to) {
+        for (int i = from; i < to; i++) {
+            if (isIndentSpace(text.charAt(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 字符偏移落在哪条书内目录链接区间内，返回该条下标；不在任何区间内返回 -1 */
+    private static int linkIdAt(List<int[]> linkStarts, int pos) {
+        if (linkStarts == null || linkStarts.isEmpty()) {
+            return -1;
+        }
+        int lo = 0;
+        int hi = linkStarts.size() - 1;
+        int ans = -1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            int[] range = linkStarts.get(mid);
+            if (pos < range[0]) {
+                hi = mid - 1;
+            } else if (pos >= range[1]) {
+                lo = mid + 1;
+            } else {
+                ans = mid;
+                break;
+            }
+        }
+        return ans;
+    }
+
     private static Line makeLine(String text, int start, int end, int indent,
                                  boolean isParaEnd, int extraHang, boolean isTitle) {
+        return makeLine(text, start, end, indent, isParaEnd, extraHang, isTitle, -1);
+    }
+
+    private static Line makeLine(String text, int start, int end, int indent,
+                                 boolean isParaEnd, int extraHang, boolean isTitle, int linkId) {
         int trailing = 0;
         for (int k = end - 1; k >= start && isNoLineStart(text.charAt(k)); k--) {
             trailing++;
         }
-        return new Line(start, end, indent, isParaEnd, Math.max(extraHang, trailing), isTitle);
+        return new Line(start, end, indent, isParaEnd, Math.max(extraHang, trailing), isTitle, linkId);
     }
 
     /** 按行预算分页，页只存字符区间与行区间，不复制全文 */
@@ -470,27 +582,50 @@ public class LayoutEngine {
         float used = 0;
         int pageStart = 0;
         int from = 0;
+        int i = 0;
 
-        for (int i = 0; i < lines.size() && pages.size() < MAX_PAGES; i++) {
+        while (i < lines.size() && pages.size() < MAX_PAGES) {
             Line line = lines.get(i);
             float lineCost = line.mIsTitle ? titleScale : 1f;
             // 段间距只算同一页相邻两行之间：页首行前面是上一页，页末行后面没有下一行，
             // 都不扣 —— 与渲染端「页末行不加段距」同一口径，页尾不再白扣 0.32 行
-            float cost = lineCost;
-            if (i > from && lines.get(i - 1).mIsParaEnd) {
-                cost += PARA_GAP_LINES;
-            }
+            float cost = lineCost + (i > from && lines.get(i - 1).mIsParaEnd ? (float) PARA_GAP_LINES : 0f);
             if (used + cost > lpp + 1e-9 && used > 0) {
-                pages.add(new Page(pageStart, line.mStart, from, i));
-                pageStart = line.mStart;
-                from = i;
+                // 页末落在书内目录条目中间时整条推到下一页：一条目录不会拆到两页
+                int breakAt = linkBlockStart(lines, i, from);
+                pages.add(new Page(pageStart, lines.get(breakAt).mStart, from, breakAt));
+                pageStart = lines.get(breakAt).mStart;
+                from = breakAt;
                 used = 0;
-                cost = lineCost;
+                for (int k = breakAt; k < i; k++) {
+                    used += lines.get(k).mIsTitle ? titleScale : 1f;
+                    if (k > from && lines.get(k - 1).mIsParaEnd) {
+                        used += (float) PARA_GAP_LINES;
+                    }
+                }
+                cost = lineCost + (i > from && lines.get(i - 1).mIsParaEnd ? (float) PARA_GAP_LINES : 0f);
             }
             used += cost;
+            i++;
         }
         pages.add(new Page(pageStart, text == null ? 0 : text.length(), from, lines.size()));
         return pages;
+    }
+
+    /**
+     * 第 i 行落在某条书内目录条目的中间时返回该条目首行下标，否则返回 i。
+     * 条目首行就是本页首行（一条比一页还长）时只能从 i 处断，保证分页有进展。
+     */
+    private static int linkBlockStart(List<Line> lines, int i, int from) {
+        int linkId = lines.get(i).mLinkId;
+        if (linkId < 0 || i <= from || lines.get(i - 1).mLinkId != linkId) {
+            return i;
+        }
+        int j = i;
+        while (j > from && lines.get(j - 1).mLinkId == linkId) {
+            j--;
+        }
+        return j > from ? j : i;
     }
 
     /** 由章内字符偏移反查所在页 */

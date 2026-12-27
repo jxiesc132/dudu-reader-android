@@ -356,7 +356,11 @@ public final class TocLinks {
                     continue;
                 }
                 String key = hit != null ? hit.mRow.mKey : jsTrim(row.mRaw);
-                if (key.isEmpty() || key.length() > 16 || RE_SENTENCE.matcher(key).find()) {
+                if (key.isEmpty()) {
+                    continue;
+                }
+                // 目录条目按标题全文匹配，长度不设限；只有「卷名 / 书名」补齐行才要求短行
+                if (hit == null && (key.length() > 16 || RE_SENTENCE.matcher(key).find())) {
                     continue;
                 }
                 int target = hit != null ? hit.mChapterIndex : nextIdx;

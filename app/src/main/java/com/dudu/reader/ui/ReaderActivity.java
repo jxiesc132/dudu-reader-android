@@ -1124,7 +1124,7 @@ public class ReaderActivity extends AppCompatActivity {
         mPrefetchGen++;
         Chapter chapter = mChapters.get(mChapterIndex);
         ChapterLayout layout = layoutChapter(mChapterIndex, chapter.mTitle, mChapterText,
-                mCap, mBook.mId);
+                mCap, mBook.mId, mTocLinks);
         mLineDefs = layout.mLines;
         mPages = layout.mPages;
         mManualPinyin = layout.mManual;
@@ -1133,16 +1133,40 @@ public class ReaderActivity extends AppCompatActivity {
         prefetchNeighbor();
     }
 
-    /** 排一章：行定义、分页与手动注音 */
+    /** 排一章：行定义、分页与手动注音；书内目录条目按链接区间整条折行、不拆页 */
     private ChapterLayout layoutChapter(int chapterIndex, String title, String text,
-                                        LayoutEngine.Capacity cap, String bookId) {
+                                        LayoutEngine.Capacity cap, String bookId,
+                                        List<TocLinks.Link> links) {
         int titleParagraphs = LayoutEngine.titleBlockParagraphs(text, title);
         boolean isTitleFirst = !ChapterBuilder.FRONT_TOC_TITLE.equals(title);
+        int base = chapterIndex >= 0 && chapterIndex < mChapters.size()
+                ? mChapters.get(chapterIndex).mCharStart : 0;
+        List<int[]> ranges = linkRangesOf(links, base, base + text.length(), text.length());
         List<LayoutEngine.Line> lines = LayoutEngine.wrapLines(text, cap, -1, false, isTitleFirst,
-                titleParagraphs);
+                titleParagraphs, ranges);
         List<LayoutEngine.Page> pages = LayoutEngine.splitPages(text, cap, lines);
         Map<Integer, String> manual = mBookService.manualPinyinOf(bookId, chapterIndex);
         return new ChapterLayout(lines, pages, manual);
+    }
+
+    /** 把全书目录链接裁到本章，换算成章内字符区间（升序、互不重叠）；没有返回 null */
+    private static List<int[]> linkRangesOf(List<TocLinks.Link> links, int chapterBase,
+                                            int chapterEnd, int textLen) {
+        if (links == null || links.isEmpty()) {
+            return null;
+        }
+        List<int[]> out = new ArrayList<>();
+        for (TocLinks.Link link : links) {
+            if (link.mEnd <= chapterBase || link.mStart >= chapterEnd) {
+                continue;
+            }
+            int start = Math.max(0, link.mStart - chapterBase);
+            int end = Math.min(textLen, link.mEnd - chapterBase);
+            if (end > start) {
+                out.add(new int[]{start, end});
+            }
+        }
+        return out.isEmpty() ? null : out;
     }
 
     /** 后台预排当前章的相邻两章 */
@@ -1160,6 +1184,7 @@ public class ReaderActivity extends AppCompatActivity {
         LayoutEngine.Capacity cap = mCap;
         String fullText = mFullText;
         String bookId = mBook.mId;
+        List<TocLinks.Link> links = mTocLinks;
         for (int delta = 1; delta >= -1; delta -= 2) {
             int chapterIndex = center + delta;
             if (chapterIndex < 0 || chapterIndex >= mChapters.size()
@@ -1168,13 +1193,14 @@ public class ReaderActivity extends AppCompatActivity {
             }
             Chapter chapter = mChapters.get(chapterIndex);
             mPrefetchExecutor.execute(
-                    () -> prefetchChapter(gen, chapterIndex, chapter, cap, fullText, bookId));
+                    () -> prefetchChapter(gen, chapterIndex, chapter, cap, fullText, bookId, links));
         }
     }
 
     /** 后台排一章，排完交回主线程写入缓存 */
     private void prefetchChapter(int gen, int chapterIndex, Chapter chapter,
-                                 LayoutEngine.Capacity cap, String fullText, String bookId) {
+                                 LayoutEngine.Capacity cap, String fullText, String bookId,
+                                 List<TocLinks.Link> links) {
         if (gen != mPrefetchGen) {
             return;
         }
@@ -1182,7 +1208,7 @@ public class ReaderActivity extends AppCompatActivity {
         int end = Math.min(chapter.mCharEnd, fullText.length());
         String text = BookService.applyTypoFixes(fullText.substring(start, Math.max(start, end)),
                 mBookService.typoFixesOf(bookId, chapterIndex));
-        ChapterLayout layout = layoutChapter(chapterIndex, chapter.mTitle, text, cap, bookId);
+        ChapterLayout layout = layoutChapter(chapterIndex, chapter.mTitle, text, cap, bookId, links);
         mHandler.post(() -> onPrefetched(gen, chapterIndex, layout));
     }
 
@@ -1275,7 +1301,7 @@ public class ReaderActivity extends AppCompatActivity {
         return RubyLine.build(segments, lines, page.mLineFrom, page.mLineTo, mCap, cursor, chapterBase);
     }
 
-    /** 后台识别出的书内目录页链接生效：当前章有链接就重画当前页 */
+    /** 后台识别出的书内目录页链接生效：当前章有链接就按链接重排并停在原页 */
     private void applyTocLinks(List<TocLinks.Link> links) {
         mTocLinks = links == null ? new ArrayList<>() : links;
         TtsLog.i(TAG, "tocLinks count=" + mTocLinks.size());
@@ -1285,7 +1311,7 @@ public class ReaderActivity extends AppCompatActivity {
         Chapter chapter = mChapters.get(mChapterIndex);
         for (TocLinks.Link link : mTocLinks) {
             if (link.mEnd > chapter.mCharStart && link.mStart < chapter.mCharEnd) {
-                render();
+                repaginate(currentCharOffset());
                 return;
             }
         }
@@ -2190,7 +2216,8 @@ public class ReaderActivity extends AppCompatActivity {
         int end = Math.min(chapter.mCharEnd, mFullText.length());
         String text = BookService.applyTypoFixes(mFullText.substring(start, Math.max(start, end)),
                 mBookService.typoFixesOf(mBook.mId, chapterIndex));
-        ChapterLayout layout = layoutChapter(chapterIndex, chapter.mTitle, text, mCap, mBook.mId);
+        ChapterLayout layout = layoutChapter(chapterIndex, chapter.mTitle, text, mCap, mBook.mId,
+                mTocLinks);
         mPageCache.put(chapterIndex, layout.mPages);
         mLineCache.put(chapterIndex, layout.mLines);
         mManualCache.put(chapterIndex, layout.mManual);

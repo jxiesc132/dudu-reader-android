@@ -2,9 +2,29 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.8.3 正式版，2026-12-27）
+## 当前状态（v1.8.4 正式版，2026-12-27）
 
-`bash tools/check.sh` 全绿（10 套 / 2746 条断言，失败 0）。v1.8.3 改动见下方「v1.8.3 变更」；v1.8.2 的章节表合并管线已在真机复验（满唐 634 章含「第五十章 勿论真假」、终宋 1367 章含 23 个番外篇、绍宋 mobi 437 章含番外 1/2）。
+`bash tools/check.sh` 全绿（10 套 / 2753 条断言，失败 0）。v1.8.4 改动见下方「v1.8.4 变更」（书内目录页条目按整条折行、一条不拆页、末行才画 `›`）；v1.8.3 的标点挤压 / 省略号连排见「v1.8.3 变更」。
+
+### v1.8.4 变更（2026-12-27）
+
+- **现象**（《大国航空》AZW3 卷首目录页，真机字号 68rpx / 注音档 2/3/4 / 行距 1.6）：原书目录 125 条都在、章节表（目录对话框）正确，但卷首目录页每条被按正文列宽 `cpl = 7` 折成 2~3 行，且每一行都被渲染成带 `›` 箭头 + 下划线的独立链接行（截图：「第七百五十 ›」/「二章 男子汉该喝 ›」/「的东西 ›」），页脚 `1/25 · 0.0%`
+- **根因 1：目录条目被按正文列宽折行**。`LayoutEngine.wrapLines` 不知道哪些段落是书内目录条目，照正文贪心折行（`cpl = 7`、注音格 `cellEm = 1.24`）；而 `RubyTextView.drawLinkLine` 是 `drawText` 整串按字体自然 1em 字距画（不占注音格、不缩进），一行能放 `lineCap * cellEm ≈ 9.85` 字 —— 排版列宽与绘制列宽不是同一把尺，7 字一断就断得乱七八糟
+  - `wrapLines` 新增第 7 参 `List<int[]> linkStarts`（章内目录链接区间，升序互不重叠），段落起始落在区间内就走 `addLinkLines` 整条折行：不缩进、不注音、末行给箭头留 `LINK_ARROW_EM = 1.5` 字（半角空格 0.5 + `›` 1.0），一行可用宽 `full = (isTitle ? titleCap : lineCap) * cellEm`
+  - `addLinkLines` 策略：整条 `lineWidth ≤ full - 1.5` → 一行收尾；否则优先断在标题空格处（`spaceIn`，章号一行 / 章名一行，空格本身不画，要求两段各 ≤ `full` / ≤ `full - 1.5`）；否则整条放得下但放不下箭头就对半分；再否则按 `full` 贪心折
+  - 结果（《大国航空》卷首目录）：125 条全部 2 行（`第七百五十二章` / `男子汉该喝的东西`），`multiLineEntries=125`、`lastLineEndMismatch=0`、`pages=25`、`splitInsidePara=0`（与真机页脚 `1/25` 吻合）
+- **根因 2：16 字守卫把长条目当句子丢了**。`TocLinks.buildLinks` 原来对 `key.length() > 16` 或带句末标点的一律跳过，18 字条目「第七百七十五章 强大的国防是买不来的」成不了链接（124/125）；改为只有 `hit == null` 的「卷名 / 书名」补齐行才要求短行，目录条目按标题全文匹配不设限
+- **根因 3：分页会把一条目录拆到两页**。`LayoutEngine.splitPages` 落点只看行预算 → 改为 while 循环 + `linkBlockStart(lines, i, from)` 块保护：落点在某条目中间时整条推到下一页（条目首行就是本页首行时只能原地断，保证分页有进展），重算页首已用高度后继续
+- **渲染端**：`Line.mLinkId`（条目下标，非条目 -1）+ `makeLine` 8 参重载；`RubyLine.mIsLinkTail`（`nextStart < 0 || chapterBase + nextStart >= link.mEnd`，`-1` 哨兵防 `MAX_VALUE` 溢出）；`RubyTextView.drawLinkLine` 非尾行只画文字直接 return，尾行才画 `LINK_ARROW` + 下划线
+- **`ReaderActivity` 接线**：`layoutChapter(..., List<TocLinks.Link> links)` 新增参数，`linkRangesOf(links, chapterBase, chapterEnd, textLen)` 把全书链接裁到本章换算章内区间；`repaginate` / `prefetchAround` → `prefetchChapter` / `pagesOfChapter` 全部下传 `mTocLinks`；`applyTocLinks` 命中当前章由 `render()` 改成 `repaginate(currentCharOffset())`（行定义变了必须重排）
+- **小程序端同口径**：`utils/toc-links.js` 16 字守卫同样放宽；`utils/text-paginator.js` 新增 `LINK_ARROW_EM = 1.5`、`wrapLines(options.linkRanges)` + `addLinkLines / spaceIn / linkIdAt`、普通行 `linkId: -1`、`splitPages` while + `linkBlockStart`、导出 `linkIdAt`；`pages/reader/reader.js` 新增 `linkRangesOf(ch)` 并在 `repaginate` 传 `linkRanges`、`buildView` 标 `line.linkTail`；`pinyin-text.wxml` 箭头 `wx:if="{{line.linkTail}}"`、`.wxss` 下划线移到 `.line-link-tail`；`tools/self-check.js` 加 6 条断言（548 → **554 通过 / 0 失败**）
+- **新增自检**：`ServiceCheck` 加 `checkTocLayout` 7 条（18 字条目成链接、条目不缩进、折成多行且末行收到条目末尾、末行宽 ≤ `lineCap*cellEm - 1.5`、章号处断行、18 字条目拆两行、分页不拆条目），书架与解析 176 → 183，全量 2746 → **2753**；`bash tools/check.sh` 10 套全绿（注音 120 / 排版 711 / 渲染 250 / 书架与解析 183 / 书签 64 / 多格式 23 / MOBI 42 / 朗读 142 / 朗读并发 28 / 翻页几何 1190）
+- **真机复验（2026-12-27，HONOR 300 Pro `AB8DUT4B20000347`，v1.8.4）**：装 `build/dudu-reader-release.apk`（`adb install -r` → `Success`）
+  - 卷首目录第 1 页（`1/25 · 0.0%`）每条两行：`第七百五十二章` / `男子汉该喝的东西 ›`，只有末行带 `›` 与下划线，条目间留段距
+  - 第 5 页（`5/25 · 0.0%`）含 `第七百七十五章 强大` / `的国防是买不来的 ›`（18 字条目已成链接）
+  - 点该条目末行（y≈1540）→ Toast「跳到 第七百七十五章 强大的国防是买不来的」→ 落到该章章首（`1/25 · 88.1%`）
+  - 说明：条目是「章号行 + 章名行」整体一条链接，点哪一行都命中该章（命中按触摸 y 所在行取 `mLinkChapterIndex`）
+- **版本**：`versionCode 14` / `versionName 1.8.4`，release 包 42,801,832 B，md5 `b1c7e5e69fedc4419e781b13e2bd34f6`
 
 ### v1.8.3 变更（2026-12-27）
 
@@ -168,7 +188,7 @@
 - 排版分页：按字号/行距/缩进/拼音档实时重排；点左侧前翻、右侧后翻、中部呼顶栏；翻页方式三档（点击+滑动 / 仅滑动 / 仅点击）、滑动方向可反、点字不翻页可选；支持平推、翻卷、无动画三档翻页动画（跨章翻页同样生效）
 - 标题判定：`第N章 标题？` 带句末标点也识别（`TextParser` 与小程序 `toc-parser.js` 规则一致）
 - 目录分页：每页 50 章，可翻页、跳页、输入章号直达，顶部检索框按标题文字或章号过滤
-- 书内目录页链接：正文里的目录页条目高亮成可点链接行（`›` 箭头 + 下划线），点一下直接跳章
+- 书内目录页链接：正文里的目录页条目高亮成可点链接行（`›` 箭头 + 下划线），点一下直接跳章；每条按整条折行（不缩进、不注音，优先在标题空格处断行），一条不拆到两页，只有末行画 `›` 与下划线
 - 修订错别字：长按单字菜单「修订错别字」，一字换一字等长替换，可随时恢复原字，目录与进度偏移不变
 - 页脚：`n/m · 百分比` + 时间 + 电池图标（图标内写电量数字，可关）
 - 顶栏自动隐藏：点中部呼出，3 秒无操作自动收起；设置里可关掉改为常驻
@@ -214,11 +234,11 @@
 
 ```bash
 bash tools/build-apk.sh      # 调试包
-bash tools/build-release.sh  # 正式签名包（v1.8.3）
+bash tools/build-release.sh  # 正式签名包（v1.8.4）
 ```
 
 调试包产物：`app/build/outputs/apk/debug/app-debug.apk`（约 89 MB，包名 `com.dudu.reader`，名称「嘟嘟阅读」）。
-正式包产物：`build/dudu-reader-release.apk`（42,801,832 B，`versionCode 13` / `versionName 1.8.3`，md5 `edce4abdedc8ae11c2d74475fbd6b9bb`；只含 arm64-v8a，release 走 R8）。
+正式包产物：`build/dudu-reader-release.apk`（42,801,832 B，`versionCode 14` / `versionName 1.8.4`，md5 `b1c7e5e69fedc4419e781b13e2bd34f6`；只含 arm64-v8a，release 走 R8）。
 正式签名：`D:/workbuddy/dudu-release/dudu-release.jks`（RSA 4096，有效期 30 年，不入库），
 密码在仓库根 `keystore.properties`（已被 `.gitignore` 忽略）；`dudu-lineage.bin` 记录「调试签名 → 发布签名」轮换，
 Android 13+ 用发布签名、Android 7~12 沿用调试签名，所以已装的调试版可直接覆盖升级（保留数据）。
@@ -236,7 +256,7 @@ bash tools/check.sh
 | 注音差分（Java vs 小程序 JS） | 120 |
 | 排版差分 | 711 |
 | 渲染合成 | 200 |
-| 书架与解析 | 176 |
+| 书架与解析 | 183 |
 | 书签与生字本 | 64 |
 | 多格式解析 | 23 |
 | MOBI 解析差分 | 42 |
