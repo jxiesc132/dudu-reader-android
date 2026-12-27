@@ -8,6 +8,7 @@
  *   sample-kf8.azw3  KF8(version 8) + 不压缩 + h1 标题
  *   sample-dual.mobi 双格式合订（EXTH 121 指向 KF8 段）
  *   sample-tail.mobi PalmDOC + trailing flags=1（尾部多字节附加数据）
+ *   sample-longtoc.azw3 KF8 + 800 条整页目录（1600 行，超旧的 1500 行扫描上限）
  */
 const fs = require('fs');
 const path = require('path');
@@ -304,11 +305,53 @@ function buildTailSample() {
   return buildPdb(records);
 }
 
+/* ───────────── 样本五：超长整页目录（> 1500 行） ───────────── */
+
+/**
+ * KF8 正文前放一整页目录：800 条标题逐行 + 每行之间空行 = 1600 行。
+ * 旧实现扫到 1500 行就停，只切掉前 750 条，剩下 50 条留在正文里变成「卷首目录」残页；
+ * 现在必须整片切干净，正文首行就是第一章标题。
+ * 目录片里还故意放两条带页码后缀的行（对不上标题表），验证「片内个别行未命中不打断」。
+ */
+function buildLongTocSample() {
+  const titles = [];
+  for (let i = 1; i <= 800; i++) {
+    titles.push('第' + i + '章 标题' + i);
+  }
+  let toc = '';
+  for (let i = 1; i <= 800; i++) {
+    const t = (i === 500 || i === 501)
+      ? '第' + i + '章 标题' + i + ' ' + (i + 12)
+      : '第' + i + '章 标题' + i;
+    toc += `<dt class="toc2">${t}</dt>`;
+  }
+  let body = '';
+  for (const t of titles) {
+    body += `<h1>${t}</h1><p>${t} 的正文内容。</p>`;
+  }
+  const html = `<?xml version="1.0" encoding="utf-8"?>
+<html><head><title>超长目录</title></head><body>${toc}${body}</body></html>`;
+  const textBuf = Buffer.from(html, 'utf8');
+  const records = [
+    buildHeaderRecord({
+      compression: 1,
+      textLength: textBuf.length,
+      numTextRecords: Math.ceil(textBuf.length / RECORD_SIZE),
+      encoding: 65001,
+      version: 8,
+      title: '超长目录'
+    })
+  ];
+  for (const piece of splitRecords(textBuf, 0)) records.push(piece);
+  return buildPdb(records);
+}
+
 const outputs = [
   ['sample.mobi', buildMobi6Sample()],
   ['sample-kf8.azw3', buildKf8Sample()],
   ['sample-dual.mobi', buildDualSample()],
-  ['sample-tail.mobi', buildTailSample()]
+  ['sample-tail.mobi', buildTailSample()],
+  ['sample-longtoc.azw3', buildLongTocSample()]
 ];
 for (const [name, buf] of outputs) {
   fs.writeFileSync(path.join(OUT, name), buf);

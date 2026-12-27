@@ -1,7 +1,9 @@
 package com.dudu.reader.service;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -26,9 +28,12 @@ final class MobiText {
     private static final int FRONT_TRIM_SKIP_MAX = 8;
     private static final int FRONT_TRIM_LINK_MIN = 3;
     private static final int ANCHOR_TITLE_MAX = 80;
-    private static final int TOC_SCAN_LINES = 1500;
+    /** 目录页最多扫多少行：整本书 900+ 条目录约 1800 行，不能再按 1500 行截断 */
+    private static final int TOC_SCAN_LINES = 40000;
     private static final int TOC_RUN_MIN = 8;
     private static final int TOC_FIRST_MAX = 300;
+    /** 目录片内连续多少个非空非标题行才算结束（空行不计，容忍个别行对不上） */
+    private static final int TOC_GAP_BREAK = 3;
     private static final int HEAD_CUT_LIMIT = 3000;
     private static final int MIRROR_MIN_LEN = 2000;
     private static final int MIRROR_TAIL_WINDOW = 6000;
@@ -467,38 +472,47 @@ final class MobiText {
     /**
      * 剔除「整页目录」：开头连续 ≥8 行、内容与标题行完全相同的，就是目录列表。
      * 正文里章节标题之间隔着正文，不会连续成这样。
+     * 目录片可以很长（整本 900+ 条、近 1800 行），要一直扫到真正的标题行（带标记的正文标题）
+     * 或连续 3 个非标题行才收尾；片内个别行对不上（分页后缀不同）也不打断。
      */
     private static String[] dropTocPage(String[] lines) {
-        List<String> titleSet = new ArrayList<>();
+        Set<String> titleSet = new HashSet<>();
         for (String line : lines) {
             if (!line.isEmpty() && line.charAt(0) == MARK) {
-                String title = jsTrim(line.substring(1));
-                if (!titleSet.contains(title)) {
-                    titleSet.add(title);
-                }
+                titleSet.add(jsTrim(line.substring(1)));
             }
         }
         int tocFirst = -1;
         int tocLast = -1;
         int run = 0;
+        int miss = 0;
         int limit = Math.min(lines.length, TOC_SCAN_LINES);
         for (int i = 0; i < limit; i++) {
-            String t = jsTrim(lines[i].replace("\u0001", ""));
+            String raw = lines[i];
+            boolean isMark = !raw.isEmpty() && raw.charAt(0) == MARK;
+            String t = jsTrim(raw.replace("\u0001", ""));
             if (t.isEmpty()) {
                 continue;
             }
             if (titleSet.contains(t)) {
+                if (isMark && run >= TOC_RUN_MIN) {
+                    // 目录片之后的第一条正文标题，目录到此结束
+                    break;
+                }
                 if (tocFirst < 0) {
                     tocFirst = i;
                 }
                 run++;
                 tocLast = i;
-            } else if (run >= TOC_RUN_MIN) {
-                break;
-            } else {
+                miss = 0;
+            } else if (++miss >= TOC_GAP_BREAK) {
+                if (run >= TOC_RUN_MIN) {
+                    break;
+                }
                 tocFirst = -1;
                 tocLast = -1;
                 run = 0;
+                miss = 0;
             }
         }
         if (run >= TOC_RUN_MIN && tocFirst >= 0 && tocFirst < TOC_FIRST_MAX) {

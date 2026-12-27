@@ -50,8 +50,9 @@ public class MobiCheck {
             cases++;
             checkOne(new File(sampleDir, cols[0]), cols);
         }
-        ok("样本条数 4", cases == 4, String.valueOf(cases));
+        ok("样本条数 5", cases == 5, String.valueOf(cases));
         checkErrors(sampleDir);
+        checkLongToc(sampleDir);
 
         System.out.println("===== MOBI 解析差分 通过 " + sPass + " / 失败 " + sFail + " =====");
         if (sFail > 0) {
@@ -104,6 +105,37 @@ public class MobiCheck {
                         String.valueOf(firstOffset));
             }
         }
+    }
+
+    /**
+     * 超长整页目录：800 条标题、1600 行（超过旧的 1500 行扫描上限）。
+     * 整片目录必须一次切干净，正文第一行就是第一章标题，不能剩一截「卷首目录」。
+     */
+    private static void checkLongToc(String sampleDir) {
+        File file = new File(sampleDir, "sample-longtoc.azw3");
+        if (!file.isFile()) {
+            ok("超长目录样本存在", false, file.getPath());
+            return;
+        }
+        BookParser.Parsed parsed = BookParser.parse(file, file.getName());
+        String text = parsed.mText;
+        ok("超长目录（1600 行）整片切掉，正文从第一章开始",
+                text.startsWith("第1章 标题1\n") && !text.startsWith("第751章"),
+                text.substring(0, Math.min(40, text.length())).replace("\n", "\\n"));
+        ok("超长目录切完后章节数仍是 800", parsed.mHeadings.size() == 800,
+                String.valueOf(parsed.mHeadings.size()));
+        ok("超长目录切完后首章偏移为 0", parsed.mHeadings.get(0).mCharOffset <= 2,
+                String.valueOf(parsed.mHeadings.get(0).mCharOffset));
+        // 目录 800 条 + 正文 800 章标题 = 1600 次；只留正文那 800 条标题
+        int tocLeft = 0;
+        for (String line : text.split("\n", -1)) {
+            if ("第750章 标题750".equals(line)) {
+                tocLeft++;
+            }
+        }
+        ok("超长目录末段（第750章）不再残留在正文里", tocLeft == 1, "hits=" + tocLeft);
+        ok("目录片内未命中的两行（带页码后缀）不打断整片剔除",
+                !text.contains("标题500 512") && !text.contains("标题501 513"));
     }
 
     /** 坏文件与 DRM 必须给出明确异常，而不是静默返回空 */

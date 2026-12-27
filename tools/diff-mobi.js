@@ -15,7 +15,8 @@ const OUT = path.join(ROOT, 'build/js-mobi.tsv');
 const JS_PARSER = 'D:/workbuddy/小程序/嘟嘟阅读/miniprogram/utils/mobi-parser.js';
 
 const parser = require(JS_PARSER);
-const files = ['sample.mobi', 'sample-kf8.azw3', 'sample-dual.mobi', 'sample-tail.mobi'];
+const files = ['sample.mobi', 'sample-kf8.azw3', 'sample-dual.mobi', 'sample-tail.mobi',
+  'sample-longtoc.azw3'];
 
 const rows = [];
 for (const name of files) {
