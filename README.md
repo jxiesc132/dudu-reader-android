@@ -2,9 +2,17 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.8.5 正式版，2026-12-27）
+## 当前状态（v1.8.6 正式版，2026-12-28）
 
-`bash tools/check.sh` 全绿（10 套 / 2767 条断言，失败 0）。v1.8.5 改动见下方「v1.8.5 变更」（整页目录不再被 1500 行扫描上限截断，残目录消失）；v1.8.4 的目录条目整条折行见「v1.8.4 变更」。
+`bash tools/check.sh` 全绿（10 套 / 2767 条断言，失败 0）。v1.8.6 把应用内更新地址迁到 `jxiesc132/dudu-reader-android`（旧账号 `jack13201` 被 GitHub spammy 标记、匿名全 404），版本号 16 / 1.8.6；v1.8.5 改动见下方「v1.8.5 变更」（整页目录不再被 1500 行扫描上限截断，残目录消失）；v1.8.4 的目录条目整条折行见「v1.8.4 变更」。
+
+### v1.8.6 变更（2026-12-28）
+
+- **原因**：GitHub 账号 `jack13201` 被自动反滥用标记 `spammy`，匿名访问用户页 / 仓库 / release / API 全部 404（登录态正常），应用内「检查更新」永久 `W/Update: check failed: HTTP 404`
+- **仓库迁移**：新账号 `jxiesc132` 建 public 仓库 `dudu-reader-android`，推送 `main`（含 v1.8.4 / v1.8.5 提交）与 v1.0 ~ v1.8.5 全部 15 个 tag（补上旧远端缺的 v1.8.1 / v1.8.4 / v1.8.5）；新 release v1.8.6 附 `dudu-reader-release.apk`
+- **`UpdateChecker.API_URL`**：`https://api.github.com/repos/jack13201/dudu-reader-android/releases/latest` → `https://api.github.com/repos/jxiesc132/dudu-reader-android/releases/latest`
+- **版本**：`versionCode 16` / `versionName 1.8.6`，release 包 42,801,832 B，md5 `5f25d88af58021e32dfb8889a04025b8`，sha256 `df79adeb9e5fe420f66bf85483b06206052220d330bebb304680282eae80e814`
+- **核验**：`https://api.github.com/repos/jxiesc132/dudu-reader-android` 匿名 200；`/releases/latest` 匿名 200 返回 `tag_name=v1.8.6`（旧地址匿名 404 对照）
 
 ### v1.8.5 变更（2026-12-27）
 
@@ -107,7 +115,7 @@
 
 ### v1.8 变更（2026-12-22）
 
-- **应用内提示更新**：书架启动后静默检查 GitHub 最新 release（`https://api.github.com/repos/jack13201/dudu-reader-android/releases/latest`，24 小时一次），发现新版本弹窗显示当前版本、最新版本、安装包大小与更新说明；按钮「立即更新 / 以后再说 / 跳过此版本」（跳过按版本名记到 `ReaderSettings`）
+- **应用内提示更新**：书架启动后静默检查 GitHub 最新 release（`https://api.github.com/repos/jxiesc132/dudu-reader-android/releases/latest`，24 小时一次；v1.8.6 起由 `jack13201` 迁到 `jxiesc132`），发现新版本弹窗显示当前版本、最新版本、安装包大小与更新说明；按钮「立即更新 / 以后再说 / 跳过此版本」（跳过按版本名记到 `ReaderSettings`）
 - **关于页加「检查更新」**：手动检查不受 24 小时间隔与跳过记录限制，已是最新或失败都会 Toast 结果
 - **下载安装包**：`UpdateDownloader` 走 `HttpURLConnection`（`User-Agent: DuduReader`、跟随重定向、非 200 抛错），先落 `cache/update/dudu-reader-release.apk.part`，体积与 `digest` 里的 `sha256` 都对上才改名；进度对话框可取消，失败弹窗可重试
 - **交给系统安装器**：`FileProvider`（`${applicationId}.fileprovider` + `res/xml/file_paths.xml` 的 `cache-path update/`）出 URI，`ACTION_VIEW` + `application/vnd.android.package-archive` + `FLAG_GRANT_READ_URI_PERMISSION`；Android 8+ 未授权时先弹窗引导到 `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES`，授权返回 `onResume` 自动继续安装；清单加 `REQUEST_INSTALL_PACKAGES`

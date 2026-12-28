@@ -17,7 +17,7 @@ public final class UpdateChecker {
 
     /** 最新 release 接口 */
     public static final String API_URL =
-            "https://api.github.com/repos/jack13201/dudu-reader-android/releases/latest";
+            "https://api.github.com/repos/jxiesc132/dudu-reader-android/releases/latest";
     /** 发布包里 APK 资产的文件名 */
     public static final String ASSET_NAME = "dudu-reader-release.apk";
     /** 摘要字段前缀 */
