@@ -30,6 +30,7 @@ echo "== 6. 编译纯 Java 核心层 =="
 rm -rf build/classes && mkdir -p build/classes
 javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/util/Json.java \
+  app/src/main/java/com/dudu/reader/util/FileIo.java \
   app/src/main/java/com/dudu/reader/util/Digest.java \
   app/src/main/java/com/dudu/reader/data/DataLoader.java \
   app/src/main/java/com/dudu/reader/data/DictData.java \

@@ -1,13 +1,14 @@
 package com.dudu.reader.service;
 
+import com.dudu.reader.util.FileIo;
 import com.dudu.reader.util.Json;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -115,20 +116,20 @@ public class BookService {
     /** 合法的进度百分比上限，超过说明是坏值 */
     private static final double MAX_PERCENT = 100.0;
 
-    private final Path mRoot;
-    private final Path mBooksFile;
+    private final File mRoot;
+    private final File mBooksFile;
 
     public BookService(String rootDir) {
-        mRoot = Paths.get(rootDir);
-        mBooksFile = mRoot.resolve("books.json");
+        mRoot = new File(rootDir);
+        mBooksFile = new File(mRoot, "books.json");
     }
 
-    public Path filesDir() {
-        return mRoot.resolve("files");
+    public File filesDir() {
+        return new File(mRoot, "files");
     }
 
     /** 书籍数据根目录 */
-    public Path rootDir() {
+    public File rootDir() {
         return mRoot;
     }
 
@@ -143,10 +144,10 @@ public class BookService {
     private List<Map<String, Object>> readBooksRaw() {
         List<Map<String, Object>> out = new ArrayList<>();
         try {
-            if (!Files.exists(mBooksFile)) {
+            if (!mBooksFile.isFile()) {
                 return out;
             }
-            Object parsed = Json.parse(new String(Files.readAllBytes(mBooksFile), StandardCharsets.UTF_8));
+            Object parsed = Json.parse(FileIo.readText(mBooksFile));
             for (Object item : Json.asList(parsed)) {
                 out.add(Json.asMap(item));
             }
@@ -251,25 +252,22 @@ public class BookService {
 
     /** 进度文件的修改时间，用来兜底被写坏的 lastReadAt */
     private long progressTimeOf(String bookId) {
-        try {
-            Path path = mRoot.resolve("progress_" + bookId + ".json");
-            if (Files.exists(path)) {
-                return Files.getLastModifiedTime(path).toMillis();
-            }
-        } catch (IOException ignored) {
-            // 取不到时间就按 0 处理
+        File file = new File(mRoot, "progress_" + bookId + ".json");
+        if (file.exists()) {
+            return file.lastModified();
         }
+        // 取不到时间就按 0 处理
         return 0;
     }
 
     /** 正文的字符数，读不到返回 0 */
     private long textLengthOf(String bookId) {
-        Path path = filesDir().resolve(bookId + ".txt");
+        File file = new File(filesDir(), bookId + ".txt");
         try {
-            if (!Files.exists(path)) {
+            if (!file.isFile()) {
                 return 0;
             }
-            return new String(Files.readAllBytes(path), StandardCharsets.UTF_8).length();
+            return FileIo.readText(file).length();
         } catch (IOException ignored) {
             return 0;
         }
@@ -277,14 +275,11 @@ public class BookService {
 
     /** 正文文件的修改时间，兜底当导入时间；拿不到返回当前时间 */
     private long fileTimeOf(String bookId) {
-        try {
-            Path path = filesDir().resolve(bookId + ".txt");
-            if (Files.exists(path)) {
-                return Files.getLastModifiedTime(path).toMillis();
-            }
-        } catch (IOException ignored) {
-            // 取不到时间就按当前时间算
+        File file = new File(filesDir(), bookId + ".txt");
+        if (file.exists()) {
+            return file.lastModified();
         }
+        // 取不到时间就按当前时间算
         return System.currentTimeMillis();
     }
 
@@ -294,8 +289,8 @@ public class BookService {
      * percent 本身还有效（大于 0）时直接用，不必解析全文，省得书架刷新变慢。
      */
     private String recalcProgressText(String bookId) {
-        Path progressFile = mRoot.resolve("progress_" + bookId + ".json");
-        if (!Files.exists(progressFile)) {
+        File progressFile = new File(mRoot, "progress_" + bookId + ".json");
+        if (!progressFile.exists()) {
             return null;
         }
         Progress progress = getProgress(bookId);
@@ -322,7 +317,7 @@ public class BookService {
         double percent = (double) (chapter.mCharStart + offset) / text.length() * 100;
         progress.mPercent = percent;
         try {
-            Files.write(progressFile, Json.stringify(progress.toMap()).getBytes(StandardCharsets.UTF_8));
+            FileIo.writeText(progressFile, Json.stringify(progress.toMap()));
         } catch (IOException ignored) {
             // 进度文件写不进去不影响书架，下次翻页会再写
         }
@@ -331,8 +326,8 @@ public class BookService {
 
     private void writeBooks(List<Map<String, Object>> books) {
         try {
-            Files.createDirectories(mRoot);
-            Files.write(mBooksFile, Json.stringify(books).getBytes(StandardCharsets.UTF_8));
+            FileIo.ensureDir(mRoot);
+            FileIo.writeText(mBooksFile, Json.stringify(books));
         } catch (IOException e) {
             throw new IllegalStateException("书架写入失败", e);
         }
@@ -431,18 +426,16 @@ public class BookService {
             }
         }
         writeBooks(next);
-        deleteQuietly(mRoot.resolve("progress_" + id + ".json"));
-        deleteQuietly(mRoot.resolve("manual_" + id + ".json"));
-        deleteQuietly(mRoot.resolve("typo_" + id + ".json"));
-        deleteQuietly(mRoot.resolve("bookmark_" + id + ".json"));
-        deleteQuietly(mRoot.resolve("chapters_" + id + ".json"));
-        deleteQuietly(filesDir().resolve(id + ".txt"));
+        deleteQuietly(new File(mRoot, "progress_" + id + ".json"));
+        deleteQuietly(new File(mRoot, "manual_" + id + ".json"));
+        deleteQuietly(new File(mRoot, "typo_" + id + ".json"));
+        deleteQuietly(new File(mRoot, "bookmark_" + id + ".json"));
+        deleteQuietly(new File(mRoot, "chapters_" + id + ".json"));
+        deleteQuietly(new File(filesDir(), id + ".txt"));
     }
 
-    private static void deleteQuietly(Path path) {
-        try {
-            Files.deleteIfExists(path);
-        } catch (IOException ignored) {
+    private static void deleteQuietly(File file) {
+        if (file.exists() && !file.delete()) {
             // 删除失败不影响书架列表，残留文件由下次清理处理
         }
     }
@@ -476,13 +469,12 @@ public class BookService {
     }
 
     public Progress getProgress(String bookId) {
-        Path path = mRoot.resolve("progress_" + bookId + ".json");
+        File file = new File(mRoot, "progress_" + bookId + ".json");
         try {
-            if (!Files.exists(path)) {
+            if (!file.isFile()) {
                 return new Progress();
             }
-            return Progress.fromMap(Json.asMap(Json.parse(
-                    new String(Files.readAllBytes(path), StandardCharsets.UTF_8))));
+            return Progress.fromMap(Json.asMap(Json.parse(FileIo.readText(file))));
         } catch (IOException ignored) {
             return new Progress();
         }
@@ -490,9 +482,9 @@ public class BookService {
 
     public void saveProgress(String bookId, Progress progress) {
         try {
-            Files.createDirectories(mRoot);
-            Files.write(mRoot.resolve("progress_" + bookId + ".json"),
-                    Json.stringify(progress.toMap()).getBytes(StandardCharsets.UTF_8));
+            FileIo.ensureDir(mRoot);
+            FileIo.writeText(new File(mRoot, "progress_" + bookId + ".json"),
+                    Json.stringify(progress.toMap()));
             Map<String, Object> patch = new LinkedHashMap<>();
             patch.put("lastReadAt", System.currentTimeMillis());
             patch.put("progressText", String.format(Locale.ROOT, "%.1f%%", progress.mPercent));
@@ -505,10 +497,10 @@ public class BookService {
     /** 保存正文到 app 私有目录，返回路径 */
     public String saveBookFile(String bookId, byte[] bytes) {
         try {
-            Files.createDirectories(filesDir());
-            Path path = filesDir().resolve(bookId + ".txt");
-            Files.write(path, bytes);
-            return path.toString();
+            FileIo.ensureDir(filesDir());
+            File file = new File(filesDir(), bookId + ".txt");
+            FileIo.writeBytes(file, bytes);
+            return file.getAbsolutePath();
         } catch (IOException e) {
             throw new IllegalStateException("正文写入失败", e);
         }
@@ -517,12 +509,13 @@ public class BookService {
     /** 按 UTF-8 流式保存正文到 app 私有目录，返回路径 */
     public String saveBookText(String bookId, String text) {
         try {
-            Files.createDirectories(filesDir());
-            Path path = filesDir().resolve(bookId + ".txt");
-            try (Writer out = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
+            FileIo.ensureDir(filesDir());
+            File file = new File(filesDir(), bookId + ".txt");
+            try (Writer out = new OutputStreamWriter(new FileOutputStream(file),
+                    StandardCharsets.UTF_8)) {
                 out.write(text);
             }
-            return path.toString();
+            return file.getAbsolutePath();
         } catch (IOException e) {
             throw new IllegalStateException("正文写入失败", e);
         }
@@ -530,20 +523,18 @@ public class BookService {
 
     public String readBookText(String bookId) {
         try {
-            Path path = filesDir().resolve(bookId + ".txt");
-            if (!Files.exists(path)) {
+            File file = new File(filesDir(), bookId + ".txt");
+            if (!file.exists()) {
                 // 旧版本导入时 id 还没生成，正文被写成 null.txt；这里兜底迁移一次
-                Path legacy = filesDir().resolve("null.txt");
-                if (Files.exists(legacy)) {
-                    Files.move(legacy, path);
-                } else {
+                File legacy = new File(filesDir(), "null.txt");
+                if (!legacy.exists() || !legacy.renameTo(file)) {
                     return "";
                 }
             }
-            String text = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
+            String text = FileIo.readText(file);
             String repaired = TextDecoder.repair(text);
             if (!repaired.equals(text)) {
-                Files.write(path, repaired.getBytes(StandardCharsets.UTF_8));
+                FileIo.writeText(file, repaired);
                 return repaired;
             }
             return text;
@@ -568,9 +559,9 @@ public class BookService {
             }
         }
         try {
-            Files.createDirectories(mRoot);
-            Files.write(mRoot.resolve("chapters_" + bookId + ".json"),
-                    Json.stringify(rows).getBytes(StandardCharsets.UTF_8));
+            FileIo.ensureDir(mRoot);
+            FileIo.writeText(new File(mRoot, "chapters_" + bookId + ".json"),
+                    Json.stringify(rows));
         } catch (IOException e) {
             throw new IllegalStateException("章节表写入失败", e);
         }
@@ -579,12 +570,12 @@ public class BookService {
     /** 读导入时保存的章节表，没有或损坏返回空表 */
     public List<Chapter> readChapters(String bookId) {
         List<Chapter> out = new ArrayList<>();
-        Path path = mRoot.resolve("chapters_" + bookId + ".json");
+        File file = new File(mRoot, "chapters_" + bookId + ".json");
         try {
-            if (!Files.exists(path)) {
+            if (!file.isFile()) {
                 return out;
             }
-            Object parsed = Json.parse(new String(Files.readAllBytes(path), StandardCharsets.UTF_8));
+            Object parsed = Json.parse(FileIo.readText(file));
             for (Object item : Json.asList(parsed)) {
                 Map<String, Object> row = Json.asMap(item);
                 String title = Json.str(row.get("t"));
@@ -606,33 +597,31 @@ public class BookService {
         if (remap == null) {
             return;
         }
-        Path progressFile = mRoot.resolve("progress_" + bookId + ".json");
+        File progressFile = new File(mRoot, "progress_" + bookId + ".json");
         try {
-            if (Files.exists(progressFile)) {
+            if (progressFile.exists()) {
                 Progress progress = getProgress(bookId);
                 int[] pos = remap.map(progress.mChapterIndex, progress.mCharOffset);
                 if (pos != null) {
                     progress.mChapterIndex = pos[0];
                     progress.mCharOffset = pos[1];
-                    Files.write(progressFile, Json.stringify(progress.toMap())
-                            .getBytes(StandardCharsets.UTF_8));
+                    FileIo.writeText(progressFile, Json.stringify(progress.toMap()));
                 }
             }
         } catch (IOException ignored) {
             // 进度迁移失败不影响阅读，下次翻页会按新章表重写
         }
-        remapKeyedFile(mRoot.resolve("manual_" + bookId + ".json"), remap);
-        remapKeyedFile(mRoot.resolve("typo_" + bookId + ".json"), remap);
+        remapKeyedFile(new File(mRoot, "manual_" + bookId + ".json"), remap);
+        remapKeyedFile(new File(mRoot, "typo_" + bookId + ".json"), remap);
     }
 
     /** 把「章节下标:偏移」键的文件按迁移器换算，键重复时保留先到的一条 */
-    private static void remapKeyedFile(Path path, ChapterRemap remap) {
+    private static void remapKeyedFile(File file, ChapterRemap remap) {
         try {
-            if (!Files.exists(path)) {
+            if (!file.exists()) {
                 return;
             }
-            Map<String, Object> old = Json.asMap(Json.parse(
-                    new String(Files.readAllBytes(path), StandardCharsets.UTF_8)));
+            Map<String, Object> old = Json.asMap(Json.parse(FileIo.readText(file)));
             Map<String, Object> next = new LinkedHashMap<>();
             for (Map.Entry<String, Object> entry : old.entrySet()) {
                 String key = remap.mapKey(entry.getKey());
@@ -640,7 +629,7 @@ public class BookService {
                     next.put(key, entry.getValue());
                 }
             }
-            Files.write(path, Json.stringify(next).getBytes(StandardCharsets.UTF_8));
+            FileIo.writeText(file, Json.stringify(next));
         } catch (IOException ignored) {
             // 迁移失败时保留原文件，下次打开书会再试
         }
@@ -671,9 +660,9 @@ public class BookService {
             manual.put(key, pinyin);
         }
         try {
-            Files.createDirectories(mRoot);
-            Files.write(mRoot.resolve("manual_" + bookId + ".json"),
-                    Json.stringify(manual).getBytes(StandardCharsets.UTF_8));
+            FileIo.ensureDir(mRoot);
+            FileIo.writeText(new File(mRoot, "manual_" + bookId + ".json"),
+                    Json.stringify(manual));
         } catch (IOException e) {
             throw new IllegalStateException("注音覆盖写入失败", e);
         }
@@ -681,13 +670,12 @@ public class BookService {
 
     /** 读手动注音覆盖，返回「章节下标:章内字符偏移」到拼音的映射 */
     public Map<String, Object> readManualPinyin(String bookId) {
-        Path path = mRoot.resolve("manual_" + bookId + ".json");
+        File file = new File(mRoot, "manual_" + bookId + ".json");
         try {
-            if (!Files.exists(path)) {
+            if (!file.isFile()) {
                 return new LinkedHashMap<>();
             }
-            return new LinkedHashMap<>(Json.asMap(Json.parse(
-                    new String(Files.readAllBytes(path), StandardCharsets.UTF_8))));
+            return new LinkedHashMap<>(Json.asMap(Json.parse(FileIo.readText(file))));
         } catch (IOException ignored) {
             return new LinkedHashMap<>();
         }
@@ -727,9 +715,9 @@ public class BookService {
             fixes.put(key, to);
         }
         try {
-            Files.createDirectories(mRoot);
-            Files.write(mRoot.resolve("typo_" + bookId + ".json"),
-                    Json.stringify(fixes).getBytes(StandardCharsets.UTF_8));
+            FileIo.ensureDir(mRoot);
+            FileIo.writeText(new File(mRoot, "typo_" + bookId + ".json"),
+                    Json.stringify(fixes));
         } catch (IOException e) {
             throw new IllegalStateException("错别字修订写入失败", e);
         }
@@ -737,13 +725,12 @@ public class BookService {
 
     /** 读错别字修订，返回「章节下标:章内字符偏移」到替换字的映射 */
     public Map<String, Object> readTypoFixes(String bookId) {
-        Path path = mRoot.resolve("typo_" + bookId + ".json");
+        File file = new File(mRoot, "typo_" + bookId + ".json");
         try {
-            if (!Files.exists(path)) {
+            if (!file.isFile()) {
                 return new LinkedHashMap<>();
             }
-            return new LinkedHashMap<>(Json.asMap(Json.parse(
-                    new String(Files.readAllBytes(path), StandardCharsets.UTF_8))));
+            return new LinkedHashMap<>(Json.asMap(Json.parse(FileIo.readText(file))));
         } catch (IOException ignored) {
             return new LinkedHashMap<>();
         }

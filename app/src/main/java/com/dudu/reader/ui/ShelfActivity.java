@@ -56,6 +56,8 @@ public class ShelfActivity extends AppCompatActivity {
     private static final String MSG_OUT_OF_MEMORY = "文件太大，手机内存不够，没能导入";
     private static final String MSG_SYSTEM_UNSUPPORTED = "这台设备的系统版本跑不动这个文件的解析";
     private static final String TAG = "ShelfActivity";
+    /** 「导入书籍」主按钮最小高度（dp）：墨水屏上按钮太扁不好点，给足触摸高度 */
+    private static final int IMPORT_BTN_MIN_HEIGHT_DP = 64;
     private static final int BUF_SIZE = 8192;
     /** 关于页里的第三方组件说明 */
     private static final String ABOUT_LICENSES = "第三方组件：\n"
@@ -208,7 +210,7 @@ public class ShelfActivity extends AppCompatActivity {
         mTopBar.setBackgroundColor(mPalette.mBorder);
         mTitleLabel.setTextColor(mPalette.mFg);
         mEmptyHint.setTextColor(mPalette.mSub);
-        PillButton.style(mImportBtn, mPalette, true, !mIsImporting);
+        PillButton.style(mImportBtn, mPalette, true, !mIsImporting, IMPORT_BTN_MIN_HEIGHT_DP);
         PillButton.style(mAboutBtn, mPalette, false, true);
         UiStyle.edgeToEdge(this, mPalette);
         UiStyle.applyInsets(mRoot, mTopBar);

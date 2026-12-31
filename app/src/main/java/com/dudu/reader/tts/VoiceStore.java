@@ -3,6 +3,7 @@ package com.dudu.reader.tts;
 import android.content.Context;
 import android.content.res.AssetManager;
 
+import com.dudu.reader.util.FileIo;
 import com.dudu.reader.util.Json;
 
 import java.io.ByteArrayOutputStream;
@@ -11,9 +12,6 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -78,15 +76,15 @@ public class VoiceStore {
         }
     }
 
-    private final Path mRoot;
+    private final File mRoot;
 
     public VoiceStore(File rootDir) {
-        mRoot = rootDir.toPath();
+        mRoot = rootDir;
     }
 
     /** wav 文件路径 */
     public File wavOf(String id) {
-        return mRoot.resolve("voice_" + id + ".wav").toFile();
+        return new File(mRoot, "voice_" + id + ".wav");
     }
 
     /** 全部音色：内置的女声、男声在前，用户录的按时间新的在前 */
@@ -128,10 +126,16 @@ public class VoiceStore {
      */
     public Voice save(String name, String text, String[] tokens, float seconds, File wavSource)
             throws IOException {
-        Files.createDirectories(mRoot);
+        FileIo.ensureDir(mRoot);
         String id = "v" + System.currentTimeMillis();
         File target = wavOf(id);
-        Files.move(wavSource.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        // 覆盖旧文件：renameTo 在目标已存在时多数系统会失败，先删再移
+        if (target.exists() && !target.delete()) {
+            throw new IOException("删不掉旧音色文件：" + target);
+        }
+        if (!wavSource.renameTo(target)) {
+            throw new IOException("音色文件挪不动：" + wavSource);
+        }
 
         Voice voice = new Voice();
         voice.mId = id;
@@ -146,8 +150,7 @@ public class VoiceStore {
             all.add(exist.toMap());
         }
         all.add(0, voice.toMap());
-        Files.write(mRoot.resolve("voices.json"),
-                Json.stringify(all).getBytes(StandardCharsets.UTF_8));
+        FileIo.writeText(new File(mRoot, "voices.json"), Json.stringify(all));
         return voice;
     }
 
@@ -163,11 +166,13 @@ public class VoiceStore {
             }
         }
         try {
-            Files.write(mRoot.resolve("voices.json"),
-                    Json.stringify(keep).getBytes(StandardCharsets.UTF_8));
-            Files.deleteIfExists(wavOf(id).toPath());
+            FileIo.writeText(new File(mRoot, "voices.json"), Json.stringify(keep));
         } catch (IOException ignored) {
             // 删除失败不影响已有音色
+        }
+        File wav = wavOf(id);
+        if (wav.exists() && !wav.delete()) {
+            // 残留 wav 不影响已有音色
         }
     }
 
@@ -180,7 +185,7 @@ public class VoiceStore {
             return;
         }
         try {
-            Files.createDirectories(mRoot);
+            FileIo.ensureDir(mRoot);
         } catch (IOException e) {
             return;
         }
@@ -194,7 +199,7 @@ public class VoiceStore {
                 continue;
             }
             try {
-                Files.write(target.toPath(), data);
+                FileIo.writeBytes(target, data);
             } catch (IOException ignored) {
                 // 拷贝失败时这个音色不出现在列表里，不影响录音色
             }
@@ -220,13 +225,12 @@ public class VoiceStore {
     /** 用户录的音色，新的在前（voices.json 里的记录） */
     private List<Voice> recorded() {
         List<Voice> out = new ArrayList<>();
-        Path path = mRoot.resolve("voices.json");
+        File file = new File(mRoot, "voices.json");
         try {
-            if (!Files.exists(path)) {
+            if (!file.isFile()) {
                 return out;
             }
-            for (Object item : Json.asList(Json.parse(
-                    new String(Files.readAllBytes(path), StandardCharsets.UTF_8)))) {
+            for (Object item : Json.asList(Json.parse(FileIo.readText(file)))) {
                 out.add(Voice.fromMap(Json.asMap(item)));
             }
         } catch (IOException ignored) {

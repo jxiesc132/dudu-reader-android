@@ -40,6 +40,17 @@ public final class PillButton {
      * @param isEnabled 是否可用
      */
     public static void style(Button btn, Theme.Palette palette, boolean isSolid, boolean isEnabled) {
+        style(btn, palette, isSolid, isEnabled, 0);
+    }
+
+    /**
+     * 同上，并指定最小高度（dp）。底部的「导入书籍」这种主操作按钮给足高度，
+     * 墨水屏上按不准、小屏手机上也更好点；0 表示不限制，按文字自然高度。
+     *
+     * @param minHeightDp 最小高度（dp），0 表示不限制
+     */
+    public static void style(Button btn, Theme.Palette palette, boolean isSolid, boolean isEnabled,
+                             int minHeightDp) {
         if (btn == null || palette == null) {
             return;
         }
@@ -78,6 +89,11 @@ public final class PillButton {
         btn.setMinHeight(0);
         btn.setMinimumWidth(0);
         btn.setMinimumHeight(0);
+        if (minHeightDp > 0) {
+            int minHeight = Math.round(minHeightDp * density);
+            btn.setMinimumHeight(minHeight);
+            btn.setMinHeight(minHeight);
+        }
         btn.setEnabled(isEnabled);
         btn.setAlpha(isEnabled ? 1f : DISABLED_ALPHA);
     }

@@ -1,12 +1,10 @@
 package com.dudu.reader.service;
 
+import com.dudu.reader.util.FileIo;
 import com.dudu.reader.util.Json;
 
+import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,24 +60,24 @@ public class BookmarkService {
 
     private static final int EXCERPT_MAX = 40;
 
-    private final Path mRoot;
+    private final File mRoot;
 
     public BookmarkService(String rootDir) {
-        mRoot = Paths.get(rootDir);
+        mRoot = new File(rootDir);
     }
 
-    private Path fileOf(String bookId) {
-        return mRoot.resolve("bookmark_" + bookId + ".json");
+    private File fileOf(String bookId) {
+        return new File(mRoot, "bookmark_" + bookId + ".json");
     }
 
     private List<Bookmark> read(String bookId) {
         List<Bookmark> out = new ArrayList<>();
-        Path path = fileOf(bookId);
+        File file = fileOf(bookId);
         try {
-            if (!Files.exists(path)) {
+            if (!file.isFile()) {
                 return out;
             }
-            Object parsed = Json.parse(new String(Files.readAllBytes(path), StandardCharsets.UTF_8));
+            Object parsed = Json.parse(FileIo.readText(file));
             for (Object item : Json.asList(parsed)) {
                 out.add(Bookmark.fromMap(Json.asMap(item)));
             }
@@ -95,8 +93,8 @@ public class BookmarkService {
             rows.add(bookmark.toMap());
         }
         try {
-            Files.createDirectories(mRoot);
-            Files.write(fileOf(bookId), Json.stringify(rows).getBytes(StandardCharsets.UTF_8));
+            FileIo.ensureDir(mRoot);
+            FileIo.writeText(fileOf(bookId), Json.stringify(rows));
         } catch (IOException e) {
             throw new IllegalStateException("书签写入失败", e);
         }
@@ -181,9 +179,8 @@ public class BookmarkService {
 
     /** 删书时清掉整组书签 */
     public void removeBookOf(String bookId) {
-        try {
-            Files.deleteIfExists(fileOf(bookId));
-        } catch (IOException ignored) {
+        File file = fileOf(bookId);
+        if (file.exists() && !file.delete()) {
             // 残留文件不影响书架，下次删书会再尝试
         }
     }

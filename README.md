@@ -2,9 +2,25 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.8.7 正式版，2026-12-31）
+## 当前状态（v1.8.8 正式版，2026-12-31）
 
-`bash tools/check.sh` 全绿（10 套 / 2768 条断言，失败 0）。v1.8.7 修掉「导入含 `&#160;` 等数字实体的 EPUB 在 Android 11 及以下闪退」（`BookParser.replaceNumeric` 误用了 API 34 才有的 `Matcher.appendTail(StringBuilder)` 重载），顺带清掉 `String.join`（API 26）等 minSdk 24 边界的隐雷；v1.8.6 的应用内更新迁移见下方「v1.8.6 变更」，v1.8.5 的目录截断修复见「v1.8.5 变更」。
+`bash tools/check.sh` 全绿（10 套 / 2768 条断言，失败 0）。v1.8.8 做三件事：把 `java.nio.file.*`（API 26）全量换成 `java.io.File`（新增 `util/FileIo`），清掉 minSdk 24 最后一类隐雷；Leaf3 上「导入书籍」按钮加高到 64dp 好点；Leaf3 48 本真实书（46 个支持格式）逐本真机导入 + 阅读复验 45 通过，唯一失败的 175MB《古龙文集》.mobi 是 OOM（被 `catch (OutOfMemoryError)` 接住并 Toast，不闪退）。v1.8.7 的 Android 11 EPUB 闪退修复见下方「v1.8.7 变更」。
+
+### v1.8.8 变更（2026-12-31）
+
+- **`java.nio.file.*` → `java.io.File`（清 minSdk 24 边界）**：`Paths.get` / `Files.*` / `StandardCopyOption` 是 API 26，v1.8.7 之前一直靠 R8 的 `$$ExternalSyntheticApiModelOutline` + 运行时判断兜着（Leaf3 实测不崩，但属于踩线）。改造：
+  - 新增 `app/src/main/java/com/dudu/reader/util/FileIo.java`：`readAllBytes(File)`（64KB 缓冲 `FileInputStream` + `ByteArrayOutputStream`）、`readText(File)`（UTF-8）、`writeBytes` / `writeText`（先 `ensureDir` 父目录）、`ensureDir(File)`（`mkdirs()` 失败抛 `IOException`）
+  - `BookService`：字段 `Path mRoot` → `File mRoot` / `File mBooksFile`；`Files.exists` → `exists()/isFile()`；`Files.getLastModifiedTime().toMillis()` → `lastModified()`；`Files.deleteIfExists` → `deleteQuietly(File)`；`Files.move` → `renameTo`；`saveBookText` 用 `OutputStreamWriter(FileOutputStream, UTF_8)`；`filesDir()` / `rootDir()` 返回 `File`
+  - `BookmarkService` / `VocabService` / `ChapterResolver` / `VoiceStore` / `DataLoader`（`Local`）同步换 `File` + `FileIo`
+  - `tools/check.sh` 编译清单加 `FileIo.java`；`grep java.nio.file app/src/main/java` 只剩 FileIo 注释；新 dex `dexdump` 里 `Files`/`Paths` 调用 0 处（残留 12 处 `java/nio/file/` 是 Material `AppBarLayout$$ExternalSyntheticApiModelOutline0 -> B0.a` 的 `FileTime.from` / `LinkOption` 数组类型，不在 app 代码路径）
+- **「导入书籍」按钮加高**：`PillButton.style` 加 5 参重载带 `minHeightDp`（在 `setMinHeight(0)/setMinimumHeight(0)` 之后按 dp 设回），`ShelfActivity.IMPORT_BTN_MIN_HEIGHT_DP = 64`；`activity_shelf.xml` 的 `importBtn` 加 `android:minHeight="64dp"` 兜底。Leaf3 上 bounds `[30,1608][1234,1654]`（46px）→ `[30,1534][1234,1654]`（120px），手机端不受影响（仍按原高度）
+- **新增 `tools/BookSmoke.java`**（离线导入冒烟）：`java -Xmx4g -Dfile.encoding=UTF-8 -cp build/classes BookSmoke <dir> [关键字]`，逐文件走 `ShelfActivity.parseFile` 同一条路（`BookParser.parse` + `ChapterBuilder.buildForReader`，txt 走 `TextDecoder.decode`），打印 `PASS name 字数 章数 耗时`
+- **Leaf3 离线冒烟（48 个文件，2 个 pdf 跳过）**：**46/46 PASS**。最大《古龙文集》.mobi 16,554,828 字 / 2240 章 / 4750ms；《终宋》azw3 4,507,324 / 1366；《满唐华彩》epub 4,181,117 / 634 / 735ms；《赤色黎明》mobi 4,682,123 / 205；《国家意志》azw3 3,182,783 / 828；《明朝那些事儿》epub 1,740,527 / 189；《晚明》azw3 2,318,616 / 586；《金瓶梅》崇祯本 epub 791,112 / 103
+- **Leaf3 真机逐本导入 + 阅读（v1.8.8，`6D6B80DF`）**：系统文件选择器（Android 11 DocumentsUI）上 `input tap` 点文件**不生效**（点了没反应），改用 **D-pad**：`input keyevent 19`×45 回顶 → `input keyevent 20`×idx → `input keyevent 23`（DPAD_CENTER）打开。46 个支持格式里 **45 PASS / 1 FAIL**；每本校验 `ReaderActivity` 的 `loadBook chars=… chapters=… read=… parse=… layout=… total=…`、翻一页页脚 `N/M · x%`、回书架卡片在；典型 `total` 130~450ms
+  - 唯一 FAIL：**《古龙文集（全集）-古龙文集（全集）.mobi》175MB** → `Throwing OutOfMemoryError "Failed to allocate a 67304197 byte allocation with 22182312 free bytes and 21MB until OOM, target footprint 268435456, growth limit 268435456"`；进程没死（`catch (OutOfMemoryError)` 接住 → Toast「文件太大，手机内存不够，没能导入」），未进阅读页。Leaf3 largeHeap 上限 256MB，此文件解压峰值顶穿，属已知边界，不是回归
+  - 其余 45 本含《终宋》1366 章、《满唐华彩》634 章、《明朝那些事儿》189 章、《绍宋》437 章、《大国航空》875 章、《晚明》586 章、《国家意志》828 章、《金瓶梅》崇祯本 103 章，全部正常进阅读页、翻页、回书架卡片正确
+- **为什么同一本《满唐华彩》手机能打开、Leaf3 闪退**：HONOR 300 Pro 是 Android 17（SDK 37 ≥ 34），框架里有 `Matcher.appendTail(StringBuilder)` / `appendReplacement(StringBuilder, String)` 这两个 API 34 新增重载；Leaf3 是 Android 11（SDK 30），`Matcher` 只有 `StringBuffer` 版本 → `NoSuchMethodError`。同一个 APK，运行时 API level 不同
+- **版本**：`versionCode 18` / `versionName 1.8.8`，release 包 42,801,832 B，md5 `06d7229a69f23ac47a58548c2048bd72`，sha256 `0591e3120a845ad82d4d79879e5b3262f2fdbfa0b3459a16c44e9783c7977082`
 
 ### v1.8.7 变更（2026-12-31）
 
@@ -299,7 +315,7 @@ bash tools/check.sh
 | 渲染合成 | 250 |
 | 书架与解析 | 183 |
 | 书签与生字本 | 64 |
-| 多格式解析 | 23 |
+| 多格式解析 | 24 |
 | MOBI 解析差分 | 56 |
 | 朗读管线 | 142 |
 | 朗读并发 | 28 |

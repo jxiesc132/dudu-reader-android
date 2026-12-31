@@ -1,13 +1,11 @@
 package com.dudu.reader.service;
 
 import com.dudu.reader.data.DictData;
+import com.dudu.reader.util.FileIo;
 import com.dudu.reader.util.Json;
 
+import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -103,21 +101,21 @@ public class VocabService {
         }
     }
 
-    private final Path mFile;
+    private final File mFile;
     private final DictData mDict;
 
     public VocabService(String rootDir, DictData dict) {
-        mFile = Paths.get(rootDir).resolve("vocab.json");
+        mFile = new File(new File(rootDir), "vocab.json");
         mDict = dict;
     }
 
     private Map<String, Entry> read() {
         Map<String, Entry> out = new LinkedHashMap<>();
         try {
-            if (!Files.exists(mFile)) {
+            if (!mFile.isFile()) {
                 return out;
             }
-            Object parsed = Json.parse(new String(Files.readAllBytes(mFile), StandardCharsets.UTF_8));
+            Object parsed = Json.parse(FileIo.readText(mFile));
             for (Map.Entry<String, Object> item : Json.asMap(parsed).entrySet()) {
                 Entry entry = Entry.fromMap(Json.asMap(item.getValue()));
                 if (entry.mChar.isEmpty()) {
@@ -137,8 +135,8 @@ public class VocabService {
             rows.put(item.getKey(), item.getValue().toMap());
         }
         try {
-            Files.createDirectories(mFile.getParent());
-            Files.write(mFile, Json.stringify(rows).getBytes(StandardCharsets.UTF_8));
+            FileIo.ensureDir(mFile.getParentFile());
+            FileIo.writeText(mFile, Json.stringify(rows));
         } catch (IOException e) {
             throw new IllegalStateException("生字本写入失败", e);
         }

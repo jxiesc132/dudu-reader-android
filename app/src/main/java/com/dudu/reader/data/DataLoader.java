@@ -1,12 +1,11 @@
 package com.dudu.reader.data;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 
 /**
  * 数据读取抽象：Android 从 assets 读（AssetsDataLoader），纯 Java 自测从本地目录读。
@@ -28,14 +27,14 @@ public interface DataLoader {
 
     /** 纯 Java 实现：自测用，从指定目录下读取；带斜杠的路径按 assets 结构直读 */
     class Local implements DataLoader {
-        private final Path base;
-        public Local(String dir) { this.base = Paths.get(dir); }
+        private final File base;
+        public Local(String dir) { this.base = new File(dir); }
         @Override public String read(String name) {
-            try {
-                Path p = name.indexOf('/') >= 0
-                        ? base.resolve(name)
-                        : base.resolve("pinyin").resolve(name);
-                return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+            File file = name.indexOf('/') >= 0
+                    ? new File(base, name)
+                    : new File(new File(base, "pinyin"), name);
+            try (InputStream in = new FileInputStream(file)) {
+                return DataLoader.readAll(in);
             } catch (IOException e) {
                 return null;
             }

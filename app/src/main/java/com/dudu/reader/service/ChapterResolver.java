@@ -78,7 +78,7 @@ public final class ChapterResolver {
             return;
         }
         books.remapPositions(bookId, remap);
-        new BookmarkService(books.rootDir().toString()).remap(bookId, remap);
+        new BookmarkService(books.rootDir().getAbsolutePath()).remap(bookId, remap);
     }
 
     /** 两张章节表是否逐章一致 */
