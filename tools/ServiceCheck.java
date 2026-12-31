@@ -394,6 +394,8 @@ public class ServiceCheck {
         checkTypoFix(tmp);
         checkChapterTable(tmp);
         checkChapterRefine(tmp);
+        checkSparseFallback();
+        checkSparseRebuild(tmp);
         checkUpdate(tmp);
 
         System.out.println("===== 书架与解析 通过 " + pass + " / 失败 " + fail + " =====");
@@ -928,6 +930,112 @@ public class ServiceCheck {
         ok("build 保持与 JS 等价不套管线", "第1章".equals(ChapterBuilder.build(two, headings).get(0).mTitle));
 
         checkResolverRefine(tmp);
+    }
+
+    /** 兜底规则：常规命中稀少时（纯文字小标题 / 书名前缀卷 / BOM 回界 / 前言）才启用 */
+    private static void checkSparseFallback() {
+        // ① 纯文字小标题：不缩进、前后空行、2~14 字、整行只有汉字（可带一个中文逗号）
+        String plain = "楔子 心魔\n\n正文一。\n\n"
+                + "岁月静好\n\n正文二。\n\n其实你真是挺混蛋的\n\n正文三。\n\n凭什么甘心\n\n正文四。\n\n"
+                + "我最希望看到的\n\n正文五。\n\n狭路相逢勇者囧\n\n正文六。\n\n也算是圆梦\n\n正文七。\n\n"
+                + "仇恨着的人都孤单\n\n正文八。\n\n如果没有黄蓉\n\n正文九。\n\n"
+                + "弱水三千，任你泼\n\n正文十。\n\n番外1 游园惊梦\n\n正文十一。\n";
+        List<Chapter> plainCh = TextParser.parse(plain);
+        ok("兜底：纯文字小标题切出 11 章（含楔子/番外）", plainCh.size() == 11,
+                String.valueOf(plainCh.size()));
+        ok("兜底：纯文字小标题保留了常规命中的楔子",
+                "楔子 心魔".equals(plainCh.get(0).mTitle), plainCh.get(0).mTitle);
+        ok("兜底：纯文字小标题保留了常规命中的番外",
+                "番外1 游园惊梦".equals(plainCh.get(plainCh.size() - 1).mTitle),
+                plainCh.get(plainCh.size() - 1).mTitle);
+        ok("兜底：纯文字小标题允许一个中文逗号",
+                plainCh.size() > 9 && "弱水三千，任你泼".equals(plainCh.get(9).mTitle),
+                plainCh.size() > 9 ? plainCh.get(9).mTitle : "");
+        // 不足 8 条不采信（避免把普通书的几行短句当标题）
+        String fewPlain = "楔子\n正文一。\n\n短标题\n正文二。\n\n另一个短标题\n正文三。\n";
+        ok("兜底：纯文字小标题不足 8 条不采信",
+                TextParser.parse(fewPlain).size() == 1, String.valueOf(TextParser.parse(fewPlain).size()));
+
+        // ② 书名前缀卷：同一书名前缀重复 ≥5 次才采信；目录里一行并排两卷的行要拒
+        StringBuilder bp = new StringBuilder();
+        bp.append("目录\n");
+        bp.append("第一卷　甲乙丙 第二卷　丁戊己\n");
+        for (int i = 1; i <= 6; i++) {
+            bp.append("测试书名第").append(i).append("卷　标题").append(i).append("\n正文").append(i).append("。\n\n");
+        }
+        List<Chapter> bpCh = TextParser.parse(bp.toString());
+        ok("兜底：书名前缀卷切出 6 章", bpCh.size() == 6, String.valueOf(bpCh.size()));
+        ok("兜底：书名前缀卷标题带完整书名", bpCh.size() == 6
+                && bpCh.get(0).mTitle.startsWith("测试书名第1卷"), bpCh.get(0).mTitle);
+        ok("兜底：目录里一行并排两卷的行被拒", bpCh.size() == 6
+                && !bpCh.get(0).mTitle.contains("第二卷"), bpCh.get(0).mTitle);
+
+        // ③ BOM 回界：≥8 条纯分隔线 + 行首/行中 BOM，标题自动编号
+        StringBuilder bom = new StringBuilder();
+        bom.append("　　" + "前".repeat(30) + "\n");
+        for (int i = 1; i <= 9; i++) {
+            bom.append("----------------------------------------------------------------\n");
+            bom.append("　　" + "正".repeat(30) + "。\uFEFF　　第" + i + "回的回前评内容。\n");
+            bom.append("　　" + "文".repeat(30) + "。\n");
+        }
+        List<Chapter> bomCh = TextParser.parse(bom.toString());
+        ok("兜底：BOM 回界切出 10 章（首段 + 9 回）", bomCh.size() == 10,
+                String.valueOf(bomCh.size()));
+        ok("兜底：BOM 回界标题自动编号", bomCh.size() == 10
+                && "第2回".equals(bomCh.get(1).mTitle) && "第10回".equals(bomCh.get(9).mTitle),
+                bomCh.size() > 1 ? bomCh.get(1).mTitle + "…" + bomCh.get(bomCh.size() - 1).mTitle : "");
+
+        // ④ 前言 / 引言 / 导言 也算特殊章节（聊斋志异「前言」）
+        String pre = "书名\n\n前言\n这是前言的内容。\n\n第一回 开场\n正文一。\n\n第二回 继续\n正文二。\n";
+        List<Chapter> preCh = TextParser.parse(pre);
+        ok("兜底：前言成为独立章节", preCh.size() == 3 && "前言".equals(preCh.get(0).mTitle),
+                preCh.isEmpty() ? "empty" : preCh.get(0).mTitle);
+
+        // ⑤ 常规命中够多时不跑兜底（不会把普通书切碎）
+        StringBuilder normal = new StringBuilder();
+        for (int i = 1; i <= 15; i++) {
+            normal.append("第").append(i).append("章 标题").append(i).append("\n正文").append(i).append("。\n\n");
+        }
+        ok("兜底：常规命中 ≥12 时不启用", TextParser.parse(normal.toString()).size() == 15,
+                String.valueOf(TextParser.parse(normal.toString()).size()));
+    }
+
+    /** 老书稀疏章节表（v1.8.8 前只切出个位数章）打开时按新规则重建，并把进度迁过去 */
+    private static void checkSparseRebuild(Path tmp) throws Exception {
+        Path dir = tmp.resolve("sparse");
+        BookService svc = new BookService(dir.toString());
+        BookService.Book book = new BookService.Book();
+        book.mTitle = "纯文字小标题书";
+        book.mFileName = "纯文字小标题书.txt";
+        svc.addBook(book);
+        StringBuilder sb = new StringBuilder();
+        String[] names = {"岁月静好", "其实你真是挺混蛋的", "凭什么甘心", "我最希望看到的",
+                "狭路相逢勇者囧", "也算是圆梦", "仇恨着的人都孤单", "如果没有黄蓉", "弱水三千，任你泼",
+                "你真的是个好人"};
+        for (String name : names) {
+            sb.append(name).append("\n\n这是").append(name).append("的正文。\n\n");
+        }
+        String text = sb.toString();
+        svc.saveBookText(book.mId, text);
+        // 旧表：整本一章（旧规则对纯文字小标题无能为力）
+        List<Chapter> legacy = new ArrayList<>();
+        legacy.add(new Chapter("全文", 0, text.length()));
+        svc.saveChapters(book.mId, legacy);
+        BookService.Progress progress = new BookService.Progress();
+        progress.mChapterIndex = 0;
+        progress.mCharOffset = 0;
+        progress.mPercent = 0;
+        svc.saveProgress(book.mId, progress);
+        List<Chapter> next = ChapterResolver.forReader(svc, book.mId, text);
+        ok("稀疏旧表按新规则重建", next.size() == 10, String.valueOf(next.size()));
+        ok("稀疏旧表重建后首章是纯文字小标题",
+                !next.isEmpty() && "岁月静好".equals(next.get(0).mTitle),
+                next.isEmpty() ? "empty" : next.get(0).mTitle);
+        ok("稀疏旧表重建后章数回写", svc.getBook(book.mId).mChapterCount == 10,
+                String.valueOf(svc.getBook(book.mId).mChapterCount));
+        ok("稀疏旧表重建后章节表落盘", sameChapters(next, svc.readChapters(book.mId)));
+        List<Chapter> again = ChapterResolver.forReader(svc, book.mId, text);
+        ok("稀疏旧表重建后第二次打开不再重建", sameChapters(next, again));
     }
 
     /** 老书打开：v1.8.1 落盘的旧表自动套管线并迁移进度 */

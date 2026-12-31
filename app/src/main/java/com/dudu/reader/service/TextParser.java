@@ -2,6 +2,7 @@ package com.dudu.reader.service;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -39,7 +40,7 @@ public class TextParser {
     private static final Pattern RE_JUAN = Pattern.compile(
             "^" + WS + "*(卷|部|篇|集|册)" + WS + "*" + NUM + "(?:[\\s：:、.·—\\-]*)?(.*)$");
     private static final Pattern RE_SPECIAL = Pattern.compile(
-            "^" + WS + "*(序章|楔子|序言|自序|引子|引章|后记|尾声|终章|番外|外传|题记)"
+            "^" + WS + "*(序章|楔子|序言|自序|前言|引言|导言|引子|引章|后记|尾声|终章|番外|外传|题记)"
                     + "(?:[\\s：:、.·—\\-]*)?(.*)$");
     private static final Pattern RE_CHAPTER_EN = Pattern.compile(
             "^" + WS + "*(?:[Cc]hapter|CHAPTER|Chap|CHAP)" + WS + "*[0-9IVXLCDMivxlcdm]+"
@@ -52,6 +53,19 @@ public class TextParser {
     private static final Pattern RE_NUM_HEAD = Pattern.compile(
             "^" + WS + "*(\\d{1,4}(?:\\.\\d{1,2})?)" + WS + "*([\\s.．、:：\\-—]+)" + WS + "*(.+)$");
     private static final Pattern RE_NUM_ONLY = Pattern.compile("^" + WS + "*(\\d{1,4})" + WS + "*$");
+    /** 「书名+第X卷」式标题：前缀是 2~8 个汉字，后接「第X卷 …」（如「警世通言第一卷　俞伯牙摔琴谢知音」） */
+    private static final Pattern RE_BOOK_PREFIX = Pattern.compile(
+            "^([\\u4E00-\\u9FA5]{2,8})第" + WS + "*" + NUM + WS + "*" + UNIT
+                    + "(" + DI_SEP + "*)(.*)$");
+    /**
+     * 标题后缀里又出现一个「第X卷/章」，说明这行是目录里并排的两卷
+     * （「第一卷　… 第二卷　…」）；要求「第」前面是空白，避免误伤
+     * 「第62回 申辰之乱 【第二卷完】」「第146回 倒数第二章…」这类正常回目。
+     */
+    private static final Pattern RE_INNER_DI = Pattern.compile(
+            "[ \\t\\u3000]第" + WS + "*" + NUM + WS + "*" + UNIT);
+    /** 纯文字小标题允许的标点：只允许一个逗号，且不能在首尾 */
+    private static final char PLAIN_COMMA = '，';
     private static final Pattern RE_BAD_REST = Pattern.compile(
             "^(?:年|月|日|时|分|秒|元|岁|米|斤|里|度|块|只|条|个|次|步|遍|层|页|载|旬|成|折|倍)");
     private static final Pattern RE_SENTENCE_END = Pattern.compile("[。！？!?；;]$");
@@ -82,6 +96,19 @@ public class TextParser {
     private static final int FRONT_TOC_FRONT_MAX = 65536;
     private static final double FRONT_TOC_PERCENT = 0.02;
     private static final double FRONT_TOC_TYPICAL_RATIO = 0.9;
+    /** 常规规则命中少于这个数时，才启用兜底规则（纯文字小标题 / 书名前缀卷 / BOM 回界） */
+    private static final int SPARSE_MAX_HITS = 12;
+    /** 纯文字小标题至少要有这么多条才采信 */
+    private static final int MIN_PLAIN_HITS = 8;
+    /** 纯文字小标题长度范围 */
+    private static final int MIN_PLAIN_LEN = 2;
+    private static final int MAX_PLAIN_LEN = 14;
+    /** 书名前缀卷：同一个书名前缀至少出现这么多次才算标题行 */
+    private static final int MIN_BOOK_PREFIX_REPEAT = 5;
+    /** BOM 回界：BOM 与分隔线各至少这么多条才认 */
+    private static final int MIN_BOM_BOUNDARIES = 8;
+    /** 分隔线最少字符数（连续 - — ─ ═ =） */
+    private static final int MIN_SEP_LEN = 20;
 
     private static final int LEVEL_TOP = 1;
     private static final int LEVEL_CHAPTER = 2;
@@ -166,6 +193,13 @@ public class TextParser {
         }
         kept = stripFrontToc(kept, text.length());
 
+        if (kept.size() < SPARSE_MAX_HITS) {
+            List<Hit> fallback = fallbackHits(text, kept);
+            if (!fallback.isEmpty()) {
+                kept = fallback;
+            }
+        }
+
         if (kept.isEmpty()) {
             out.add(new Chapter("全文", 0, text.length()));
             return out;
@@ -205,6 +239,305 @@ public class TextParser {
         }
     }
 
+    // ---------------------------------------------------------------- 兜底规则
+    //
+    // 常规规则（第X章 / 卷X / 序章 …）对三类 txt 完全无能为力，命中数少到只剩个位数：
+    //   1. 纯文字小标题：聊斋志异每篇就是「考城隍」「耳中人」独占一行，前后空行、不缩进；
+    //      橘生淮南每节是「岁月静好」「凭什么甘心」；首字符都不在 isTitleHead 白名单里。
+    //   2. 书名前缀卷：警世通言正文 40 行都是「警世通言第一卷　俞伯牙摔琴谢知音」，
+    //      行首不是「第」，整行被 mayBeTitleLine 拒掉；目录页里一行两卷的「第一卷… 第二卷…」
+    //      反而被 acceptDiTitle 放过，切出 5 个目录伪章节。
+    //   3. BOM 回界：三国演义毛评本 120 回没有任何「第X回」文字，回与回之间用
+    //      U+FEFF 段落头 + 80 个 '-' 分隔线划界。
+    //
+    // 三条都只在「常规命中 < SPARSE_MAX_HITS」时才跑，避免把正常书切碎。
+
+    /**
+     * 兜底：常规命中稀少时，尝试纯文字小标题 / 书名前缀卷 / BOM 回界。
+     *
+     * @param text  全文
+     * @param kept  常规规则已命中的章节（可能为空）
+     * @return 兜底命中（升序、无重复）；没有可用兜底时返回空表
+     */
+    private static List<Hit> fallbackHits(String text, List<Hit> kept) {
+        List<Hit> extra = fallbackBookPrefix(text);
+        if (extra.isEmpty()) {
+            extra = fallbackBomBoundary(text);
+        }
+        if (extra.isEmpty()) {
+            extra = fallbackPlainTitle(text);
+        }
+        if (extra.isEmpty()) {
+            return new ArrayList<>();
+        }
+        // 常规命中（楔子 / 番外 / 自序 / 卷一…）要保留，不能整体替换掉
+        List<Hit> merged = new ArrayList<>(kept.size() + extra.size());
+        merged.addAll(kept);
+        merged.addAll(extra);
+        merged.sort((a, b) -> Integer.compare(a.mStart, b.mStart));
+        List<Hit> out = new ArrayList<>(merged.size());
+        for (Hit hit : merged) {
+            if (!out.isEmpty() && hit.mStart == out.get(out.size() - 1).mStart) {
+                continue;
+            }
+            out.add(hit);
+        }
+        return out;
+    }
+
+    /**
+     * 兜底一：书名前缀卷。行形如「警世通言第一卷　俞伯牙摔琴谢知音」，
+     * 同一个 2~8 字书名前缀重复出现 ≥ MIN_BOOK_PREFIX_REPEAT 次才采信；
+     * 目录页一行并排两卷（后缀里还带「第X卷」）的行不算。
+     */
+    private static List<Hit> fallbackBookPrefix(String text) {
+        List<Hit> out = new ArrayList<>();
+        Map<String, Integer> prefixCount = new HashMap<>();
+        List<int[]> lineStarts = lineOffsets(text);
+        List<String> lines = new ArrayList<>(lineStarts.size());
+        for (int[] range : lineStarts) {
+            lines.add(text.substring(range[0], range[1]));
+        }
+        for (String raw : lines) {
+            String line = cleanLine(raw);
+            if (line.length() > MAX_TITLE_LEN) {
+                continue;
+            }
+            Matcher m = RE_BOOK_PREFIX.matcher(line);
+            if (!m.matches()) {
+                continue;
+            }
+            String rest = jsTrim(m.group(4));
+            if (rest.isEmpty() || rest.length() > MAX_DI_REST_LEN || RE_INNER_DI.matcher(rest).find()) {
+                continue;
+            }
+            prefixCount.merge(m.group(1), 1, Integer::sum);
+        }
+        for (int i = 0; i < lines.size(); i++) {
+            String line = cleanLine(lines.get(i));
+            if (line.length() > MAX_TITLE_LEN) {
+                continue;
+            }
+            Matcher m = RE_BOOK_PREFIX.matcher(line);
+            if (!m.matches()) {
+                continue;
+            }
+            Integer count = prefixCount.get(m.group(1));
+            if (count == null || count < MIN_BOOK_PREFIX_REPEAT) {
+                continue;
+            }
+            String rest = jsTrim(m.group(4));
+            if (rest.isEmpty() || rest.length() > MAX_DI_REST_LEN || RE_INNER_DI.matcher(rest).find()) {
+                continue;
+            }
+            if (!acceptDiTitle(m.group(3), rest)) {
+                continue;
+            }
+            out.add(new Hit(line, lineStarts.get(i)[0], lineStarts.get(i)[1],
+                    levelOf(m.group(2)), false, null));
+        }
+        return out.size() >= MIN_BOOK_PREFIX_REPEAT ? out : new ArrayList<>();
+    }
+
+    /**
+     * 兜底二：BOM 回界。U+FEFF 出现在行中（上一句句末之后）或行首、且后随全角缩进，
+     * 同时全文有 ≥ MIN_BOM_BOUNDARIES 条纯分隔线（连续 - — ─ ═ =）时，
+     * 把「BOM 所在位置」与「分隔线之后的第一段正文」都当回界，标题自动编号「第 N 回」。
+     */
+    private static List<Hit> fallbackBomBoundary(String text) {
+        List<int[]> lines = lineOffsets(text);
+        int sepCount = 0;
+        for (int[] range : lines) {
+            if (isSeparatorLine(text.substring(range[0], range[1]))) {
+                sepCount++;
+            }
+        }
+        if (sepCount < MIN_BOM_BOUNDARIES) {
+            return new ArrayList<>();
+        }
+        List<Integer> marks = new ArrayList<>();
+        boolean hasSepBeforeFirst = false;
+        for (int[] range : lines) {
+            String raw = text.substring(range[0], range[1]);
+            int bom = raw.indexOf('\uFEFF');
+            if (bom < 0) {
+                if (marks.isEmpty() && isSeparatorLine(raw)) {
+                    hasSepBeforeFirst = true;
+                }
+                continue;
+            }
+            if (bom == 0) {
+                marks.add(range[0]);
+                continue;
+            }
+            // 行中 BOM：前一句句末（「…分解。」）之后，或 BOM 后紧跟全角缩进 → 新一回的回前评开头
+            char prev = raw.charAt(bom - 1);
+            char next = bom + 1 < raw.length() ? raw.charAt(bom + 1) : '\n';
+            boolean prevIsEnd = prev == ' ' || prev == '\u3000' || prev == '。' || prev == '！' || prev == '？';
+            boolean nextIsIndent = next == ' ' || next == '\u3000' || next == '\t' || next == '\n';
+            if (prevIsEnd || nextIsIndent) {
+                marks.add(range[0] + bom);
+            }
+        }
+        List<Integer> bounds = new ArrayList<>();
+        for (int mark : marks) {
+            if (bounds.isEmpty() || bounds.get(bounds.size() - 1) != mark) {
+                bounds.add(mark);
+            }
+        }
+        // 文件头 BOM 被解码器剥掉时，第一回的回前评落在 offset 0：补一个起点，章号才对得上
+        if (!bounds.isEmpty() && bounds.get(0) > 0 && hasSepBeforeFirst) {
+            bounds.add(0, 0);
+        }
+        // 只有 BOM 不足以定界时，才退回「分隔线之后的第一段正文」当界
+        if (bounds.size() < MIN_BOM_BOUNDARIES) {
+            for (int[] range : lines) {
+                if (!isSeparatorLine(text.substring(range[0], range[1]))) {
+                    continue;
+                }
+                int next = nextContentStart(text, range[1]);
+                if (next >= 0 && (bounds.isEmpty() || bounds.get(bounds.size() - 1) != next)) {
+                    bounds.add(next);
+                }
+            }
+        }
+        Collections.sort(bounds);
+        if (bounds.size() < MIN_BOM_BOUNDARIES) {
+            return new ArrayList<>();
+        }
+        List<Hit> out = new ArrayList<>();
+        int no = 0;
+        for (int start : bounds) {
+            no++;
+            int lineEnd = text.indexOf('\n', start);
+            if (lineEnd < 0) {
+                lineEnd = text.length();
+            }
+            out.add(new Hit("第" + no + "回", start, lineEnd, LEVEL_CHAPTER, false, null));
+        }
+        return out;
+    }
+
+    /**
+     * 兜底三：纯文字小标题。不缩进、前后都是空行、长度 2~14 字、整行没有句读/引号/括号、
+     * 首字符是汉字（可带一个中文逗号，但不在首尾）；至少 MIN_PLAIN_HITS 条才采信。
+     */
+    private static List<Hit> fallbackPlainTitle(String text) {
+        List<int[]> lines = lineOffsets(text);
+        List<Hit> out = new ArrayList<>();
+        for (int i = 0; i < lines.size(); i++) {
+            int[] range = lines.get(i);
+            String raw = text.substring(range[0], range[1]);
+            if (!isPlainTitleLine(raw)) {
+                continue;
+            }
+            if (i > 0 && !jsTrim(text.substring(lines.get(i - 1)[0], lines.get(i - 1)[1])).isEmpty()) {
+                continue;
+            }
+            if (i + 1 < lines.size()
+                    && !jsTrim(text.substring(lines.get(i + 1)[0], lines.get(i + 1)[1])).isEmpty()) {
+                continue;
+            }
+            out.add(new Hit(jsTrim(raw), range[0], range[1], LEVEL_CHAPTER, false, null));
+        }
+        return out.size() >= MIN_PLAIN_HITS ? out : new ArrayList<>();
+    }
+
+    /** 纯文字小标题判定：不缩进、2~14 字、无句读引号括号、首字汉字 */
+    private static boolean isPlainTitleLine(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return false;
+        }
+        char first = raw.charAt(0);
+        if (first == ' ' || first == '\t' || first == '\u3000' || first == '\u00A0'
+                || first == '\uFEFF') {
+            return false;
+        }
+        String s = jsTrim(raw);
+        if (s.length() < MIN_PLAIN_LEN || s.length() > MAX_PLAIN_LEN) {
+            return false;
+        }
+        char c0 = s.charAt(0);
+        if (c0 < '\u4E00' || c0 > '\u9FFF') {
+            return false;
+        }
+        int commas = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == PLAIN_COMMA) {
+                commas++;
+                if (i == 0 || i == s.length() - 1) {
+                    return false;
+                }
+                continue;
+            }
+            if (c == ' ' || c == '\t' || c == '\u3000' || c == '\u00A0') {
+                return false;
+            }
+            if (c < '\u4E00' || c > '\u9FFF') {
+                return false;
+            }
+        }
+        return commas <= 1;
+    }
+
+    /** 逐行起止偏移（含行尾换行前的最后一个字符下标，右闭） */
+    private static List<int[]> lineOffsets(String text) {
+        List<int[]> out = new ArrayList<>();
+        int start = 0;
+        int len = text.length();
+        for (int i = 0; i <= len; i++) {
+            if (i == len || text.charAt(i) == '\n') {
+                out.add(new int[]{start, i});
+                start = i + 1;
+            }
+        }
+        return out;
+    }
+
+    /** 去掉行首 BOM / 行尾 CR 后 jsTrim */
+    private static String cleanLine(String raw) {
+        String line = RE_BOM.matcher(raw).replaceAll("");
+        line = RE_CR_TAIL.matcher(line).replaceAll("");
+        return jsTrim(line);
+    }
+
+    /** 是否纯分隔线：整行只有 - — ─ ═ = 且长度 ≥ MIN_SEP_LEN */
+    private static boolean isSeparatorLine(String raw) {
+        String s = jsTrim(raw);
+        if (s.length() < MIN_SEP_LEN) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c != '-' && c != '\u2014' && c != '\u2500' && c != '\u2550' && c != '=') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 从 offset 起找下一个非空行行首；没有返回 -1 */
+    private static int nextContentStart(String text, int offset) {
+        int p = offset;
+        int len = text.length();
+        while (p < len) {
+            if (text.charAt(p) == '\n') {
+                p++;
+                continue;
+            }
+            int q = text.indexOf('\n', p);
+            if (q < 0) {
+                q = len;
+            }
+            if (!jsTrim(text.substring(p, q)).isEmpty()) {
+                return p;
+            }
+            p = q;
+        }
+        return -1;
+    }
+
     /** 行裁剪空白后非空、不超标题长度上限，且首字符能作标题开头 */
     private static boolean mayBeTitleLine(String text, int start, int end) {
         int p = start;
@@ -232,6 +565,8 @@ public class TextParser {
             case '册':
             case '序':
             case '自':
+            case '前':
+            case '导':
             case '楔':
             case '引':
             case '后':
@@ -340,6 +675,10 @@ public class TextParser {
         if (rest.length() > MAX_DI_REST_LEN || commaCount(rest) >= 2) {
             return false;
         }
+        // 目录页一行并排两卷（「第一卷　… 第二卷　…」）：后缀里还带一个「第X卷」就拒掉
+        if (RE_INNER_DI.matcher(rest).find()) {
+            return false;
+        }
         if (!RE_SENTENCE_ANY.matcher(rest).find()) {
             return true;
         }
@@ -349,7 +688,8 @@ public class TextParser {
         // 句末标点只能出现在最后一位，前面不能再有句读
         String body = rest.substring(0, rest.length() - 1);
         return !body.isEmpty() && RE_SENTENCE_END.matcher(rest).find()
-                && !RE_SENTENCE_ANY.matcher(body).find();    }
+                && !RE_SENTENCE_ANY.matcher(body).find();
+    }
 
     private static int levelOf(String unit) {
         switch (unit) {

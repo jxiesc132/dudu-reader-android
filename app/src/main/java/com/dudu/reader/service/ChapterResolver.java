@@ -12,6 +12,11 @@ import java.util.Map;
  */
 public final class ChapterResolver {
 
+    /** 旧章节表章数少于这个数、且重解析后明显更多时，按新规则重建（v1.8.9 的兜底规则） */
+    private static final int SPARSE_STORED_MAX = 12;
+    /** 重解析后至少多出这么多章才替换旧表 */
+    private static final int REBUILD_MIN_GAIN = 4;
+
     private ChapterResolver() {
     }
 
@@ -33,6 +38,10 @@ public final class ChapterResolver {
         } else {
             old = stored;
             base = ChapterRefiner.refine(text, stored);
+            List<Chapter> rebuilt = rebuildIfSparse(text, stored);
+            if (rebuilt != null) {
+                base = rebuilt;
+            }
         }
         List<Chapter> next = ChapterBuilder.withFrontToc(text, base);
         if (stored.isEmpty() || !sameTable(old, next)) {
@@ -51,6 +60,26 @@ public final class ChapterResolver {
         Map<String, Object> patch = new LinkedHashMap<>();
         patch.put("chapterCount", count);
         books.updateBook(bookId, patch);
+    }
+
+    /**
+     * 旧章节表明显稀疏（章数 ≤ SPARSE_STORED_MAX，就是当年只切出个位数章的老表）时，
+     * 用当前规则重解析一次；重解析章数明显更多（多出 ≥ REBUILD_MIN_GAIN 章）才替换。
+     *
+     * <p>这是给 v1.8.9 三条兜底规则（纯文字小标题 / 书名前缀卷 / BOM 回界）用的：
+     * 老书落盘的是旧规则的章节表，不重建就永远看不到修好的目录。
+     *
+     * @return 重解析后的章节表；不需要或没明显变多时返回 null
+     */
+    private static List<Chapter> rebuildIfSparse(String text, List<Chapter> stored) {
+        if (stored == null || stored.size() > SPARSE_STORED_MAX) {
+            return null;
+        }
+        List<Chapter> fresh = ChapterBuilder.buildForReader(text, null);
+        if (fresh.size() < stored.size() + REBUILD_MIN_GAIN) {
+            return null;
+        }
+        return fresh;
     }
 
     /**
