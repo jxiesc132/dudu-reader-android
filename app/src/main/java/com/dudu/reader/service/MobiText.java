@@ -419,7 +419,12 @@ final class MobiText {
                 }
                 acc += parts[k].length();
             }
-            text = String.join("", parts);
+            // String.join 是 API 26 才有的，minSdk 24 上会缺方法，这里手写拼接
+            StringBuilder joined = new StringBuilder(text.length());
+            for (String part : parts) {
+                joined.append(part);
+            }
+            text = joined.toString();
             headings = fromAnchors;
         }
 

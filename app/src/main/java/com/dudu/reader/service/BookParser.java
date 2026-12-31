@@ -472,7 +472,15 @@ public class BookParser {
                 out.add(part);
             }
         }
-        return String.join("/", out);
+        // String.join 是 API 26 才有的，minSdk 24 上会缺方法，这里手写拼接
+        StringBuilder joined = new StringBuilder(href.length());
+        for (int i = 0; i < out.size(); i++) {
+            if (i > 0) {
+                joined.append('/');
+            }
+            joined.append(out.get(i));
+        }
+        return joined.toString();
     }
 
     private static String decodeEntities(String text) {
@@ -487,14 +495,22 @@ public class BookParser {
         return replaceNumeric(RE_ENTITY_NUM, out, 10);
     }
 
+    /**
+     * 把 &#123; / &#x4e2d; 这类数字实体换成对应字符。
+     * 不用 Matcher.appendReplacement/appendTail(StringBuilder) —— 那两个重载是 Android 14 (API 34) 才加的，
+     * 在 Android 11 等旧系统上会 NoSuchMethodError（v1.8.6 导入含 &#160; 的 epub 闪退的根因），这里手写拼接。
+     */
     private static String replaceNumeric(Pattern pattern, String text, int radix) {
         Matcher matcher = pattern.matcher(text);
-        StringBuilder buf = new StringBuilder();
+        StringBuilder buf = new StringBuilder(text.length());
+        int last = 0;
         while (matcher.find()) {
+            buf.append(text, last, matcher.start());
             int code = Integer.parseInt(matcher.group(1), radix);
-            matcher.appendReplacement(buf, Matcher.quoteReplacement(String.valueOf((char) code)));
+            buf.append((char) code);
+            last = matcher.end();
         }
-        matcher.appendTail(buf);
+        buf.append(text, last, text.length());
         return buf.toString();
     }
 

@@ -119,7 +119,7 @@ const epubFiles = {
   'OEBPS/cover.xhtml': chapter('封面', '本书由嘟嘟阅读生成，仅供测试。'),
   'OEBPS/text/ch1.xhtml': chapter('第一章 雾起', '清晨的雾从溪谷里漫上来，像一匹被水浸过的薄纱。'),
   'OEBPS/text/ch2.xhtml': chapter('第二章 云涌', '云从山后涌起，压低了整片松林。'),
-  'OEBPS/text/ch3.xhtml': chapter('第三章 雨落', '雨点落在青石板上，溅起细碎的水花。')
+  'OEBPS/text/ch3.xhtml': chapter('第三章 雨落', '雨点落在青石板上，溅起细碎的水花。&#x4e2d;&#38388;&#160;歇一会儿。')
 };
 fs.writeFileSync(path.join(OUT, 'sample.epub'), makeZip(epubFiles));
 

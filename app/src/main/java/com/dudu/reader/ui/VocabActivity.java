@@ -255,7 +255,15 @@ public class VocabActivity extends AppCompatActivity {
         if (mIsReviewFlipped) {
             mReviewPinyin.setText(entry.mPinyin.isEmpty() ? "未注音" : entry.mPinyin);
             mReviewDef.setText(entry.mDef.isEmpty() ? "（暂无释义）" : entry.mDef);
-            mReviewWords.setText(String.join(" · ", entry.mWords));
+            // String.join 是 API 26 才有的，minSdk 24 上会缺方法，这里手写拼接
+            StringBuilder words = new StringBuilder();
+            for (int i = 0; i < entry.mWords.size(); i++) {
+                if (i > 0) {
+                    words.append(" · ");
+                }
+                words.append(entry.mWords.get(i));
+            }
+            mReviewWords.setText(words.toString());
         }
         mReviewFlipBtn.setVisibility(mIsReviewFlipped ? View.GONE : View.VISIBLE);
         mReviewAgainBtn.setVisibility(mIsReviewFlipped ? View.VISIBLE : View.GONE);

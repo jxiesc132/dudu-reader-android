@@ -2,9 +2,26 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.8.6 正式版，2026-12-28）
+## 当前状态（v1.8.7 正式版，2026-12-31）
 
-`bash tools/check.sh` 全绿（10 套 / 2767 条断言，失败 0）。v1.8.6 把应用内更新地址迁到 `jxiesc132/dudu-reader-android`（旧账号 `jack13201` 被 GitHub spammy 标记、匿名全 404），版本号 16 / 1.8.6；v1.8.5 改动见下方「v1.8.5 变更」（整页目录不再被 1500 行扫描上限截断，残目录消失）；v1.8.4 的目录条目整条折行见「v1.8.4 变更」。
+`bash tools/check.sh` 全绿（10 套 / 2768 条断言，失败 0）。v1.8.7 修掉「导入含 `&#160;` 等数字实体的 EPUB 在 Android 11 及以下闪退」（`BookParser.replaceNumeric` 误用了 API 34 才有的 `Matcher.appendTail(StringBuilder)` 重载），顺带清掉 `String.join`（API 26）等 minSdk 24 边界的隐雷；v1.8.6 的应用内更新迁移见下方「v1.8.6 变更」，v1.8.5 的目录截断修复见「v1.8.5 变更」。
+
+### v1.8.7 变更（2026-12-31）
+
+- **现象**（文石 Leaf3，Android 11 / SDK 30，v1.8.6）：书架导入 `/sdcard/books/满唐华彩 (怪诞的表哥) (z-library.sk, 1lib.sk, z-lib.sk).epub` 时整个进程闪退
+- **logcat**：`FATAL EXCEPTION: shelf-import` → `java.lang.NoSuchMethodError: No virtual method appendTail(Ljava/lang/StringBuilder;)Ljava/lang/StringBuilder; in class Ljava/util/regex/Matcher; ... /apex/com.android.art/javalib/core-oj.jar`，栈 `c1.a.d` ← `v0.c.i` ← `v0.c.c` ← `v0.c.b` ← `v0.c.g` ← `ShelfActivity.A` ← `E.n.run`（导入线程）
+- **根因**：R8 映射 `com.dudu.reader.service.BookParser -> v0.c`、`replaceNumeric -> i`；`replaceNumeric` 用了 `matcher.appendReplacement(buf, …)` / `matcher.appendTail(buf)` 传 `StringBuilder` 的**两个重载是 Java 21 / Android 14 (API 34) 才新增**（`api-versions.xml` 里 `since="34"`），Android 11 的 `Matcher` 只有 `StringBuffer` 版本。R8 把这两次调用合成 `c1.a.d(Matcher, StringBuilder)` 桥接（`SearchBar$$ExternalSyntheticApiModelOutline0`），运行时找不到方法 → `NoSuchMethodError`（是 `Error` 不是 `RuntimeException`，`ShelfActivity.runImport` 只 catch `RuntimeException` → 线程 FATAL 闪退）
+- **为什么只有《满唐华彩》崩**：全书 653 个 zip 条目里只有 1 个数字实体 `&#160;`（`OEBPS/Text/Section0001.xhtml`），走 `decodeEntities → replaceNumeric(RE_ENTITY_NUM, …)` 才触发；另外两本 epub（明朝那些事儿、金瓶梅）0 个实体，不进这条路径
+- **修正 `BookParser.replaceNumeric`**：改成手写 `StringBuilder.append(CharSequence, int, int)` 拼接（API 1），不用 `appendReplacement/appendTail`
+- **同批清掉 minSdk 24 的同类隐雷**（`String.join` 是 API 26）：
+  - `BookParser.normalizeHref`：`String.join("/", out)` → 手写循环
+  - `MobiText`（回收哨兵处）：`String.join("", parts)` → 手写循环
+  - `VocabActivity` 复习卡释义词：`String.join(" · ", entry.mWords)` → 手写循环
+  - 已扫过 app 源码：`String.repeat/isBlank/strip/lines/formatted`、`List.of/Set.of/Map.of`、`java.time` 均无；`java.nio.file.*`（API 26）仍有多处（BookService / BookmarkService / VocabService / VoiceStore / DataLoader），R8 走 `$$ExternalSyntheticApiModelOutline` + 运行时判断，Leaf3 实测不崩，暂不动
+- **`ShelfActivity.runImport` 加 `catch (LinkageError e)`**：`NoSuchMethodError` / `NoClassDefFoundError` 这类 `Error` 也接住，`Log.e` 后 Toast「这台设备的系统版本跑不动这个文件的解析」，不再整个进程崩掉
+- **新增自检**：`make-samples.js` 的 `sample.epub` 第三章加 `&#x4e2d;&#38388;&#160;` 数字实体，`ParseCheck` 加断言「EPUB2 十六进制 / 十进制数字实体解码」→ 解成「中间\u00a0歇一会儿」且无 `&#` 残留；多格式解析 23 → **24**，全量 2767 → **2768**
+- **真机复验（2026-12-31，文石 Leaf3 `6D6B80DF`，v1.8.7）**：`adb install -r` → Success，`versionCode=17 / versionName=1.8.7`（装完 `enabled=0` 需 `pm enable --user 0 com.dudu.reader`）；书架点「导入书籍」→ 系统文件选择器选 `/sdcard/books/满唐华彩….epub` → **不闪退**，Toast「已导入」，自动进阅读页 `loadBook chars=4181117 chapters=634 id=bk_1798728040264_151 read=180ms parse=36ms layout=23ms total=383ms`、`tocLinks count=0`，首页截图「制作说明 / 满唐华彩 / 怪诞的表哥·著 … 1/2 · 0.0%」；返回书架见「满唐华彩 (怪诞的表哥) (z-library.sk, 1lib.sk, z-lib.sk) · 634 章 · 0.0% · EPUB」；logcat `FATAL EXCEPTION` 0 条；新 dex `dexdump` 已无 `appendTail/appendReplacement`、`String.join` 调用
+- **版本**：`versionCode 17` / `versionName 1.8.7`，release 包 42,801,832 B，md5 `258b1476eccd155cbc1bbd1740d55a57`，sha256 `8711f90c294853bb55dd2039c79d54cc75108939fab1253de18a96bce0201d22`
 
 ### v1.8.6 变更（2026-12-28）
 

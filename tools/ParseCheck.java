@@ -60,6 +60,12 @@ public class ParseCheck {
         ok("EPUB2 裁掉封面页",
                 !parsed.mText.startsWith("封面") && parsed.mText.contains("清晨的雾"),
                 parsed.mText.substring(0, Math.min(20, parsed.mText.length())));
+        // 数字实体 &#x4e2d; &#38388; &#160; 要解成「中间\u00a0」（v1.8.6 在 Leaf3 上就崩在这条路径）
+        ok("EPUB2 十六进制 / 十进制数字实体解码",
+                parsed.mText.contains("中间\u00a0歇一会儿")
+                        && !parsed.mText.contains("&#x") && !parsed.mText.contains("&#"),
+                parsed.mText.substring(Math.max(0, parsed.mText.indexOf("雨点落在")),
+                        Math.min(parsed.mText.length(), parsed.mText.indexOf("雨点落在") + 40)));
 
         List<Chapter> chapters = TextParser.fromHeadings(parsed.mText, parsed.mHeadings);
         ok("EPUB2 章节数 3", chapters.size() == 3, String.valueOf(chapters.size()));

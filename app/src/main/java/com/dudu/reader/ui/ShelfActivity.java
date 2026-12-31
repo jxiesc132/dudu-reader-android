@@ -8,6 +8,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -53,6 +54,8 @@ public class ShelfActivity extends AppCompatActivity {
 
     private static final String DEFAULT_BOOK_NAME = "未知书籍.txt";
     private static final String MSG_OUT_OF_MEMORY = "文件太大，手机内存不够，没能导入";
+    private static final String MSG_SYSTEM_UNSUPPORTED = "这台设备的系统版本跑不动这个文件的解析";
+    private static final String TAG = "ShelfActivity";
     private static final int BUF_SIZE = 8192;
     /** 关于页里的第三方组件说明 */
     private static final String ABOUT_LICENSES = "第三方组件：\n"
@@ -252,6 +255,11 @@ public class ShelfActivity extends AppCompatActivity {
         } catch (OutOfMemoryError e) {
             // 文件太大时解析会顶穿堆上限，兜住并提示，避免整个进程崩掉
             runOnUiThread(() -> onImportFailed(MSG_OUT_OF_MEMORY));
+        } catch (LinkageError e) {
+            // 旧系统上少了某个新 API（NoSuchMethodError / NoClassDefFoundError）也兜住：
+            // 这是 Error 不是 RuntimeException，不接住的话整个进程直接闪退（v1.8.6 的教训）
+            Log.e(TAG, "import linkage error", e);
+            runOnUiThread(() -> onImportFailed(MSG_SYSTEM_UNSUPPORTED));
         } finally {
             if (temp != null && !temp.delete()) {
                 temp.deleteOnExit();
