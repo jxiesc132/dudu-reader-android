@@ -38,6 +38,8 @@ public class ReaderSettings {
     private static final String KEY_SPEECH_PAUSE = "speechPause";
     private static final String KEY_UPDATE_CHECKED_AT = "updateCheckedAt";
     private static final String KEY_UPDATE_SKIP_VERSION = "updateSkipVersion";
+    /** PDF 版面：true = 自动去页边留白（内容框适配），false = 整页（保留留白） */
+    private static final String KEY_PDF_CROP = "pdfCrop";
     private static final int DEFAULT_FONT_SIZE = 40;
     private static final int DEFAULT_PY_LEVEL = 3;
     private static final float DEFAULT_LINE_HEIGHT = 2.0f;
@@ -66,6 +68,7 @@ public class ReaderSettings {
     private float mSpeechPause = 1.0f;
     private long mUpdateCheckedAt = 0L;
     private String mUpdateSkipVersion = "";
+    private boolean mIsPdfCropOn = true;
 
     public ReaderSettings(Context context) {
         mPrefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -95,6 +98,7 @@ public class ReaderSettings {
         mSpeechPause = mPrefs.getFloat(KEY_SPEECH_PAUSE, 1.0f);
         mUpdateCheckedAt = mPrefs.getLong(KEY_UPDATE_CHECKED_AT, 0L);
         mUpdateSkipVersion = mPrefs.getString(KEY_UPDATE_SKIP_VERSION, "");
+        mIsPdfCropOn = mPrefs.getBoolean(KEY_PDF_CROP, true);
     }
 
     public int getFontSize() {
@@ -321,6 +325,16 @@ public class ReaderSettings {
     public void setUpdateSkipVersion(String version) {
         mUpdateSkipVersion = version == null ? "" : version;
         mPrefs.edit().putString(KEY_UPDATE_SKIP_VERSION, mUpdateSkipVersion).apply();
+    }
+
+    /** PDF 版面：true = 自动去掉页边留白（按内容框适配），false = 整页显示（保留四周留白） */
+    public boolean isPdfCropOn() {
+        return mIsPdfCropOn;
+    }
+
+    public void setPdfCropOn(boolean isCropOn) {
+        mIsPdfCropOn = isCropOn;
+        mPrefs.edit().putBoolean(KEY_PDF_CROP, isCropOn).apply();
     }
 
     /**

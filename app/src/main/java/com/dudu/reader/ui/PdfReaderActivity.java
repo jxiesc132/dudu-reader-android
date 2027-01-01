@@ -78,6 +78,7 @@ public class PdfReaderActivity extends AppCompatActivity {
     private Button mPrevBtn;
     private Button mNextBtn;
     private Button mJumpBtn;
+    private Button mModeBtn;
     private LinearLayout mBottomBar;
     private TextView mTimeLabel;
     private TextView mPageLabel;
@@ -92,10 +93,12 @@ public class PdfReaderActivity extends AppCompatActivity {
     private int mPageIndex;
     private boolean mIsTopBarShown;
     private boolean mIsLoading;
-    /** 全书统一内容框是否已探测（只探一次） */
-    private boolean mFrameProbed;
-    /** 全书统一内容框（归一化）；null = 按整页适配 */
-    private RectF mFrame;
+    /** 全书统一内容框是否已探测（只探一次，与版式无关）。解码线程写、UI 线程读 */
+    private volatile boolean mFrameProbed;
+    /** 全书统一内容框（归一化）；null = 这本书没有可裁的留白。解码线程写、UI 线程读 */
+    private volatile RectF mFrame;
+    /** 当前生效的内容框：去留白且 mFrame 非空才有；null = 按整页适配 */
+    private RectF mActiveFrame;
     private BroadcastReceiver mBatteryReceiver;
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
@@ -166,6 +169,7 @@ public class PdfReaderActivity extends AppCompatActivity {
         mPrevBtn = findViewById(R.id.pdfPrevBtn);
         mNextBtn = findViewById(R.id.pdfNextBtn);
         mJumpBtn = findViewById(R.id.pdfJumpBtn);
+        mModeBtn = findViewById(R.id.pdfModeBtn);
         mBottomBar = findViewById(R.id.pdfBottomBar);
         mTimeLabel = findViewById(R.id.pdfTimeLabel);
         mPageLabel = findViewById(R.id.pdfPageLabel);
@@ -201,6 +205,7 @@ public class PdfReaderActivity extends AppCompatActivity {
         styleButton(mPrevBtn, palette);
         styleButton(mNextBtn, palette);
         styleButton(mJumpBtn, palette);
+        styleButton(mModeBtn, palette);
     }
 
     private void styleButton(Button button, Theme.Palette palette) {
@@ -219,6 +224,10 @@ public class PdfReaderActivity extends AppCompatActivity {
         mJumpBtn.setOnClickListener(v -> {
             scheduleHideTopBar();
             showJumpDialog();
+        });
+        mModeBtn.setOnClickListener(v -> {
+            scheduleHideTopBar();
+            showModeDialog();
         });
         mBottomBar.setOnClickListener(v -> toggleTopBar());
         mPageView.setOnTapListener(new PdfPageView.OnTapListener() {
@@ -321,7 +330,7 @@ public class PdfReaderActivity extends AppCompatActivity {
         final int want = index;
         mDecodeExecutor.execute(() -> {
             // 第一页：先探一次全书内容框（只有整页 CCITT 扫描书才做），后面每页共用同一个框
-            RectF frame = ensureFrame();
+            ensureFrame();
             Bitmap bmp = null;
             String error = null;
             try {
@@ -334,16 +343,12 @@ public class PdfReaderActivity extends AppCompatActivity {
             }
             final Bitmap result = bmp;
             final String err = error;
-            final RectF newFrame = frame;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) {
                     if (result != null) {
                         result.recycle();
                     }
                     return;
-                }
-                if (newFrame != null) {
-                    mPageView.setFrame(newFrame);
                 }
                 if (want != mPageIndex) {
                     // 用户已经翻到别的页了，这张丢掉
@@ -352,6 +357,9 @@ public class PdfReaderActivity extends AppCompatActivity {
                     }
                     return;
                 }
+                // 版式以此刻的设置和已探好的内容框为准：没变就不动，保住放大状态
+                applyActiveFrame(mSettings.isPdfCropOn() ? mFrame : null, false);
+                updateInfoLabel();
                 mLoading.setVisibility(View.GONE);
                 if (result != null) {
                     mPageView.setBitmap(result);
@@ -360,6 +368,32 @@ public class PdfReaderActivity extends AppCompatActivity {
                 }
             });
         });
+    }
+
+    /**
+     * 把当前生效的内容框交给视图。
+     * 内容框没变且不强制时什么都不做——翻页时 {@link PdfPageView#setBitmap} 已负责保持缩放与位置，
+     * 这里不能每页都 setFrame（放大状态下 setFrame 会重新夹紧中心，白白丢掉一点位置）。
+     *
+     * @param frame 生效的内容框；null = 整页适配
+     * @param force 版式切换时为 true：换框并复位缩放，回到新框的适配大小
+     */
+    private void applyActiveFrame(RectF frame, boolean force) {
+        boolean changed = !sameFrame(mActiveFrame, frame);
+        mActiveFrame = frame;
+        if (force || changed) {
+            mPageView.setFrameAndReset(frame);
+        }
+    }
+
+    private static boolean sameFrame(RectF a, RectF b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
     }
 
     /** 全书统一内容框：只在解码线程第一次调用时探一次（null = 不做内容框，按整页适配） */
@@ -459,7 +493,51 @@ public class PdfReaderActivity extends AppCompatActivity {
     }
 
     private void updateInfoLabel() {
-        mInfoLabel.setText(getString(R.string.pdf_info, mPageCount));
+        if (mFrame != null) {
+            boolean crop = mSettings.isPdfCropOn();
+            mInfoLabel.setText(getString(crop ? R.string.pdf_info_crop : R.string.pdf_info_full,
+                    mPageCount));
+        } else {
+            mInfoLabel.setText(getString(R.string.pdf_info, mPageCount));
+        }
+    }
+
+    /**
+     * 「版式」菜单：自动去留白 / 整页。
+     * 只有整页 CCITT 扫描书才探得出内容框，其余书两种版式一样，会提示一句。
+     */
+    private void showModeDialog() {
+        if (mPageCount <= 0) {
+            return;
+        }
+        final String[] items = {
+                getString(R.string.pdf_mode_crop),
+                getString(R.string.pdf_mode_full),
+        };
+        int checked = mSettings.isPdfCropOn() ? 0 : 1;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.pdf_mode_title)
+                .setSingleChoiceItems(items, checked, (d, which) -> {
+                    d.dismiss();
+                    setPdfCrop(which == 0);
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        dialog.show();
+        UiStyle.styleDialog(dialog, mSettings.palette());
+    }
+
+    /** 切换版式：立刻按新框重排当前页（复位缩放），并记住选择 */
+    private void setPdfCrop(boolean crop) {
+        if (mSettings.isPdfCropOn() == crop) {
+            return;
+        }
+        mSettings.setPdfCropOn(crop);
+        if (crop && mFrame == null && mFrameProbed) {
+            Toast.makeText(this, R.string.pdf_mode_no_frame, Toast.LENGTH_SHORT).show();
+        }
+        applyActiveFrame(crop ? mFrame : null, true);
+        updateInfoLabel();
     }
 
     private double percentOf(int index) {

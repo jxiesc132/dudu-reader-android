@@ -112,6 +112,22 @@ public class PdfPageView extends View {
     }
 
     /**
+     * 切换版面（去留白 ↔ 整页）：换框并复位缩放，回到新框的适配大小。
+     * 换框本身在放大状态下会保留旧位置，所以这里必须显式复位。
+     */
+    public void setFrameAndReset(RectF frame) {
+        if (frame == null) {
+            mGeo.setFrameAndReset(0f, 0f, 1f, 1f);
+        } else {
+            mGeo.setFrameAndReset(frame.left, frame.top, frame.right, frame.bottom);
+        }
+        if (mBitmap != null) {
+            mGeo.clamp(getWidth(), getHeight(), bmpW(), bmpH());
+        }
+        invalidate();
+    }
+
+    /**
      * 换页：给新位图。<b>保留</b>放大倍数与归一化位置——翻到下一页仍看同一块区域、同一个比例；
      * 没放大时回到内容框居中。传 null 清空并复位。
      */

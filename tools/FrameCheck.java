@@ -245,5 +245,34 @@ public class FrameCheck {
         g5.onBitmapChanged();
         near("未放大换页 → 内容框中心 U", g5.centerU(), (0.06f + 0.93f) / 2f, 1e-6f);
         near("未放大换页 → 内容框中心 V", g5.centerV(), (0.08f + 0.92f) / 2f, 1e-6f);
+
+        // 10) 切版式（去留白 ↔ 整页）：换框并复位，回到新框的适配大小
+        PdfViewGeometry g6 = new PdfViewGeometry();
+        g6.setFrame(0.06f, 0.08f, 0.93f, 0.92f);
+        float cropBase = g6.baseScale(vw, vh, bw, bh);
+        g6.setZoomAt(2.5f, 200f, 300f, vw, vh, bw, bh);
+        g6.panBy(-120f, -80f, vw, vh, bw, bh);
+        ok("切版式前已放大", g6.isZoomed());
+        g6.setFrameAndReset(0f, 0f, 1f, 1f);          // 切到整页
+        near("切整页 zoom 回 1", g6.zoom(), 1f, 1e-6f);
+        near("切整页 中心 U 0.5", g6.centerU(), 0.5f, 1e-6f);
+        near("切整页 中心 V 0.5", g6.centerV(), 0.5f, 1e-6f);
+        near("切整页 框 l=0", g6.frameL(), 0f, 1e-6f);
+        near("切整页 框 r=1", g6.frameR(), 1f, 1e-6f);
+        ok("切整页 不算放大", !g6.isZoomed());
+        // 整页适配基准 = 整页放进视图；与内容框适配基准之比 = gain
+        float fullBase = g6.baseScale(vw, vh, bw, bh);
+        near("整页 baseScale = min(vw/bw, vh/bh)", fullBase,
+                Math.min((float) vw / bw, (float) vh / bh), 1e-6f);
+        ok("内容框适配比整页放大", cropBase > fullBase);
+        float[] fullSz = g6.displaySize(vw, vh, bw, bh);
+        ok("整页显示不超出视图宽", fullSz[0] <= vw + 0.5f);
+        ok("整页显示不超出视图高", fullSz[1] <= vh + 0.5f);
+        // 再切回去留白：回到内容框、复位
+        g6.setFrameAndReset(0.06f, 0.08f, 0.93f, 0.92f);
+        near("切回去留白 zoom 回 1", g6.zoom(), 1f, 1e-6f);
+        near("切回去留白 中心 = 框中心 U", g6.centerU(), (0.06f + 0.93f) / 2f, 1e-6f);
+        near("切回去留白 中心 = 框中心 V", g6.centerV(), (0.08f + 0.92f) / 2f, 1e-6f);
+        near("切回去留白 baseScale 还原", g6.baseScale(vw, vh, bw, bh), cropBase, 1e-6f);
     }
 }

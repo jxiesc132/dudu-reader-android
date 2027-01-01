@@ -2,9 +2,35 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.9.3 正式版，2027-01-01）
+## 当前状态（v1.9.4 正式版，2027-01-01）
 
-`bash tools/check.sh` 全绿（10 套 / 2816 条 + PdfCheck 24 条 + FrameCheck 62 条，失败 0）。v1.9.3 让**扫描版 PDF 去掉页边留白、正文占满屏幕，放大后翻页保持缩放比例和位置**：打开时抽样十几页量出全书统一「内容框」，按框适配（《印度对华战争》放大 1.19 倍）；`PdfViewGeometry` 用「缩放倍数 + 归一化中心」记录视图状态，换页不再重置。
+`bash tools/check.sh` 全绿（10 套 / 2816 条 + PdfCheck 24 条 + FrameCheck 77 条，失败 0）。v1.9.4 给扫描版 PDF 的「去页边留白」加了开关：顶栏「版式」按钮可选**自动去留白**（默认）或**整页**，选择记住；其余同 v1.9.3。
+
+### v1.9.4 变更（2027-01-01）
+
+- **起因**：用户「加个选项吧，一种是整页模式，另一种就是改过的自动去掉页边留白」
+- **`data/ReaderSettings.java`**：新增 `KEY_PDF_CROP = "pdfCrop"`，`mIsPdfCropOn` 默认 `true`；`isPdfCropOn()` / `setPdfCropOn(boolean)`（写 SharedPreferences，跨会话保留，所有 PDF 共用这一个开关）
+- **`res/layout/activity_pdf_reader.xml`**：顶栏「跳页」右侧新增 `pdfModeBtn`（「版式」，`PillButton.styleCompact` 同款小胶囊，bounds `[1170,32][1256,64]`）
+- **`res/values/strings.xml`**：`pdf_mode`「版式」、`pdf_mode_title`「PDF 版式」、`pdf_mode_crop`「自动去留白（字更大）」、`pdf_mode_full`「整页（保留四周留白）」、`pdf_mode_no_frame`「这本书没有可裁的页边留白，两种版式看起来一样」、`pdf_info_crop`「共 %1$d 页 · 去留白」、`pdf_info_full`「共 %1$d 页 · 整页」
+- **`ui/PdfViewGeometry.java`**：新增 `setFrameAndReset(l, t, r, b)` = `setFrame` + `reset`（换框并复位，回到新框适配大小）
+- **`ui/PdfPageView.java`**：新增 `setFrameAndReset(RectF)`（同上，再 `clamp`）
+- **`ui/PdfReaderActivity.java`**：
+  - 字段 `mActiveFrame`（当前生效的内容框；`null` = 整页适配）、`mFrame` / `mFrameProbed` 改 `volatile`（解码线程写、UI 线程读）
+  - `showPage`：解码线程只 `ensureFrame()` + 渲染；UI 线程回帧时 `applyActiveFrame(mSettings.isPdfCropOn() ? mFrame : null, false)`，再 `updateInfoLabel()`、`setBitmap`
+  - `applyActiveFrame(frame, force)`：内容框没变且不强制 → 什么都不做（翻页保持放大状态的关键：`setFrame` 在放大时会重新夹紧中心）；变了或 `force` → `setFrameAndReset`
+  - `showModeDialog()`：`AlertDialog.setSingleChoiceItems`（当前版式打勾）→ 选中即切换；`setPdfCrop(crop)`：写设置 → `applyActiveFrame(..., true)` → 刷新副标题；没有内容框的书选「自动去留白」时 Toast 提示一句
+  - `updateInfoLabel()`：有内容框时按版式显示「共 N 页 · 去留白 / 整页」，没有内容框仍是「共 N 页」
+  - 修 `mFrame` 读取竞态：`showPage` 里不再带解码线程算的 `crop` 快照，统一在 UI 线程按当前设置取
+- **`ui/UiStyle.java`**：`tintList` 换 `TintAdapter` 前记下 `list.getCheckedItemPosition()`，换完 `setItemChecked(pos, true)` 恢复——否则 `setAdapter` 会把单选对话框的勾清掉（真机上第一版对话框两个选项都没勾）
+- **自检**：`tools/FrameCheck.java` 加 15 条（切版式前已放大 → `setFrameAndReset(0,0,1,1)` 后 zoom=1、中心 0.5/0.5、框 0/1、不算放大；整页 `baseScale = min(vw/bw, vh/bh)` 且显示不超视图；内容框适配比整页大；切回内容框后 zoom=1、中心=框中心、`baseScale` 还原）；FrameCheck 62 → **77**，全绿
+- **Leaf3 真机（`6D6B80DF`，Android 11，1264×1680）v1.9.4 验证**：
+  - 顶栏 4 个按钮「上一页 下一页 跳页 版式」不挤（版式 `[1170,32][1256,64]`）；副标题「共 559 页 · 去留白」
+  - 点「版式」→ 对话框「PDF 版式」两项，当前项打勾；选「整页」→ 当前页立刻变成整页适配（上下留白回来、字变小），副标题「共 559 页 · 整页」；再开对话框「整页」打勾；切回「自动去留白」→ 字变大、副标题回「去留白」
+  - 强杀 `am force-stop` 重开 → 仍是「整页」版式（设置记住）；再切回去留白
+  - 《004东郭先生》（JPEG 整页图，`probe` 返回 null）：两种版式一样，副标题仍是「共 84 页」（不显示去留白/整页）；选「自动去留白」Toast「这本书没有可裁的页边留白，两种版式看起来一样」；放大后翻页仍保持
+  - 测完删除东郭先生条目、删掉 push 的 `/sdcard/Documents/004东郭先生.pdf` 与 `/data/local/tmp/pinch.dex`，书架恢复「印度对华战争」置顶
+- **未验证**：HONOR 300 Pro（离线）未装 v1.9.4；放大状态下直接切版式的「复位到新框」只在单测覆盖（真机上只测了未放大时切换）
+- **版本**：`versionCode 24` / `versionName 1.9.4`，release 包 42,834,712 B，md5 `d41cc2ff0fa5a47ed10b9a2374270741`，sha256 `2d28a82dbbe46d6f5ea2c8f411efc813ad22610a977e6c22d9be1b8355d24ec6`
 
 ### v1.9.3 变更（2027-01-01）
 
@@ -420,7 +446,7 @@ bash tools/check.sh
 | 朗读并发 | 28 |
 | 翻页几何 | 1190 |
 | PDF 解析（PdfCheck） | 24 |
-| PDF 内容框与缩放几何（FrameCheck） | 62 |
+| PDF 内容框与缩放几何（FrameCheck） | 77 |
 
 真实书籍差分不在默认流程里，手动跑：`node tools/diff-books.js "D:/workbuddy/小程序/测试书"`。
 

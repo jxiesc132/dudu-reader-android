@@ -239,7 +239,12 @@ public final class UiStyle {
         if (inner == null || inner instanceof TintAdapter) {
             return;
         }
+        // setAdapter 会把 ListView 的单选状态清掉，先记下来，换完适配器再恢复
+        int checkedPos = list.getCheckedItemPosition();
         list.setAdapter(new TintAdapter(inner, palette.mFg));
+        if (checkedPos >= 0) {
+            list.setItemChecked(checkedPos, true);
+        }
     }
 
     /** 列表适配器代理：原样转发，只把每一项的文字刷成主题色 */

@@ -85,6 +85,15 @@ public final class PdfViewGeometry {
         }
     }
 
+    /**
+     * 切换版面（去留白 ↔ 整页）：换框并复位，回到新框的适配大小。
+     * 光调 {@link #setFrame} 在放大状态下会保留旧位置，切版式必须显式复位。
+     */
+    public void setFrameAndReset(float l, float t, float r, float b) {
+        setFrame(l, t, r, b);
+        reset();
+    }
+
     /** 复位：回到内容框适配 */
     public void reset() {
         mZoom = 1f;

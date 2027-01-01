@@ -74,4 +74,11 @@
     <string name="pdf_open_failed">这本 PDF 打不开：%1$s</string>
     <string name="pdf_no_page">这一页没有可显示的图像</string>
     <string name="pdf_reimport">PDF 文件丢了，请重新导入这本书</string>
+    <string name="pdf_mode">版式</string>
+    <string name="pdf_mode_title">PDF 版式</string>
+    <string name="pdf_mode_crop">自动去留白（字更大）</string>
+    <string name="pdf_mode_full">整页（保留四周留白）</string>
+    <string name="pdf_mode_no_frame">这本书没有可裁的页边留白，两种版式看起来一样</string>
+    <string name="pdf_info_crop">共 %1$d 页 · 去留白</string>
+    <string name="pdf_info_full">共 %1$d 页 · 整页</string>
 </resources>
