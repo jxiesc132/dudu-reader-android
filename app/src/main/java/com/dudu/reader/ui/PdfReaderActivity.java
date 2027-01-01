@@ -34,6 +34,7 @@ import com.dudu.reader.data.ReaderSettings;
 import com.dudu.reader.data.Theme;
 import com.dudu.reader.service.BookService;
 import com.dudu.reader.service.PdfDoc;
+import com.dudu.reader.service.PdfPageRenderer;
 
 import java.io.File;
 import java.io.IOException;
@@ -44,10 +45,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * PDF 阅读页：整页位图显示（扫描版/图片版 PDF 每页一张图），点左/右翻页、点中间呼出顶栏，
+ * PDF 阅读页：整页位图显示，点左/右翻页、点中间呼出顶栏，
  * 底部显示「当前页/总页数 · 百分比」，进度按页码存进 BookService（复用 Progress.mChapterIndex 存页号）。
  *
- * 解码走 PdfDoc：按需读当前页的图像 XObject → CCITT/Flate → 位图，不整本进内存。
+ * 两条渲染路径（v1.9.2 起）：
+ * 1. 扫描版「一页一张整页图」（CCITT G4 传真 / JPEG 整页图）：走 PdfDoc 自带解码，
+ *    与 v1.9.1 一致（《印度对华战争》《004东郭先生》这类）。
+ * 2. 其余所有页（纯文字、图文混排、Form XObject、滤镜链……）：交给系统 PdfRenderer（PDFium）整页渲染。
+ *
  * 预取相邻一页，翻页不卡。
  *
  * @author AI-Generated
@@ -77,6 +82,10 @@ public class PdfReaderActivity extends AppCompatActivity {
     private BatteryView mBatteryLabel;
 
     private PdfDoc mDoc;
+    /** 当前 PDF 原文件（系统整页渲染要用） */
+    private File mPdfFile;
+    /** 系统整页渲染器（PDFium），按需创建；只在解码线程里用 */
+    private PdfPageRenderer mPageRenderer;
     private int mPageCount;
     private int mPageIndex;
     private boolean mIsTopBarShown;
@@ -255,17 +264,27 @@ public class PdfReaderActivity extends AppCompatActivity {
     }
 
     private void openPdf(File file, int openAt) {
+        mPdfFile = file;
+        // 页数以系统 PdfRenderer（PDFium）为准：翻页最终是它在画，页码和它对得上才不会错页
+        try {
+            mPageRenderer = new PdfPageRenderer(file);
+            mPageCount = mPageRenderer.pageCount();
+        } catch (IOException | RuntimeException e) {
+            mPageRenderer = null;
+            mPageCount = 0;
+        }
+        // 自带解析器另开一份，只用来判断「整页一张图」的扫描页走快速解码
         try {
             mDoc = PdfDoc.open(file);
-            mPageCount = mDoc.pageCount();
+            if (mPageCount <= 0) {
+                mPageCount = mDoc.pageCount();
+            }
         } catch (IOException | PdfDoc.PdfException e) {
-            Toast.makeText(this, getString(R.string.pdf_open_failed, e.getMessage()),
-                    Toast.LENGTH_LONG).show();
-            finish();
-            return;
+            mDoc = null;
         }
         if (mPageCount <= 0) {
-            Toast.makeText(this, getString(R.string.pdf_open_failed, "没有页面"), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, getString(R.string.pdf_open_failed, "文件已损坏或格式不支持"),
+                    Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -277,7 +296,7 @@ public class PdfReaderActivity extends AppCompatActivity {
 
     /** 翻到指定页（越界忽略）；立刻保存进度 */
     private void goToPage(int index) {
-        if (mDoc == null || index < 0 || index >= mPageCount || index == mPageIndex) {
+        if (mPageCount <= 0 || index < 0 || index >= mPageCount || index == mPageIndex) {
             return;
         }
         mPageIndex = index;
@@ -286,7 +305,7 @@ public class PdfReaderActivity extends AppCompatActivity {
     }
 
     private void showPage(int index) {
-        if (mDoc == null) {
+        if (mPageCount <= 0) {
             return;
         }
         mLoading.setVisibility(View.VISIBLE);
@@ -331,13 +350,57 @@ public class PdfReaderActivity extends AppCompatActivity {
         });
     }
 
-    /** 把一页解码成位图：1-bit 传真图 → 黑白位图；彩色/灰度图另算 */
+    /**
+     * 把一页变成位图。
+     * 扫描版「整页一张图」走自带解码（快、与 v1.9.1 一致）；其余页交给系统 PdfRenderer 整页渲染。
+     */
     private Bitmap renderPage(PdfDoc doc, int index) throws PdfDoc.PdfException {
-        List<PdfDoc.ImageInfo> images = doc.imagesOfPage(index);
-        if (images.isEmpty()) {
-            return null;
+        if (doc != null) {
+            List<PdfDoc.ImageInfo> images = doc.imagesOfPage(index);
+            if (isFullPageScan(doc, index, images)) {
+                try {
+                    return decodeScanImage(images.get(0));
+                } catch (RuntimeException | PdfDoc.PdfException | OutOfMemoryError e) {
+                    // 自带解码失败（滤镜链、参数缺失等）→ 退回系统整页渲染
+                }
+            }
+        }
+        try {
+            return renderWithSystem(index);
+        } catch (IOException e) {
+            throw new PdfDoc.PdfException(e.getMessage() == null ? "渲染失败" : e.getMessage());
+        }
+    }
+
+    /**
+     * 这一页是不是「整页就一张图」的扫描页：单张图、CCITT 传真或 JPEG、尺寸占页面一半以上。
+     * 只有这种页才走自带解码；图文混排页（多张 logo/印章小图）必须整页渲染，不能只挑一张。
+     */
+    private static boolean isFullPageScan(PdfDoc doc, int index, List<PdfDoc.ImageInfo> images) {
+        if (images.size() != 1) {
+            return false;
         }
         PdfDoc.ImageInfo img = images.get(0);
+        String f = img.mFilter == null ? "" : img.mFilter;
+        boolean fax = f.startsWith("CCITT") || f.startsWith("CCF");
+        boolean jpeg = "DCTDecode".equals(f) || "DCT".equals(f);
+        if (!fax && !jpeg) {
+            return false;
+        }
+        float[] box = doc.mediaBox(doc.pageDict(index));
+        float pw = Math.abs(box[2] - box[0]);
+        float ph = Math.abs(box[3] - box[1]);
+        int rot = doc.pageRotate(doc.pageDict(index));
+        if (rot == 90 || rot == 270) {
+            float t = pw;
+            pw = ph;
+            ph = t;
+        }
+        return img.mWidth >= pw * 0.5f && img.mHeight >= ph * 0.5f;
+    }
+
+    /** 自带解码：CCITT 1-bit 传真 / JPEG / Flate 灰度与 RGB */
+    private Bitmap decodeScanImage(PdfDoc.ImageInfo img) throws PdfDoc.PdfException {
         byte[] pixels = img.decode();
         if (img.mFilter.startsWith("CCITT") || img.mFilter.startsWith("CCF")) {
             // 1bpp 打包位图：每字节 8 像素、高位在前，1 = 墨（黑）→ 黑字白底
@@ -360,6 +423,18 @@ public class PdfReaderActivity extends AppCompatActivity {
         }
         // Flate 灰度 / RGB：按 8bpp 处理
         return renderGrayOrRgb(img, pixels);
+    }
+
+    /** 系统 PdfRenderer（PDFium）整页渲染：纯文字、图文混排、Form XObject、滤镜链都靠它 */
+    private Bitmap renderWithSystem(int index) throws IOException {
+        if (mPageRenderer == null) {
+            mPageRenderer = new PdfPageRenderer(mDoc != null ? mDoc.file() : mPdfFile);
+        }
+        int longSide = Math.max(getResources().getDisplayMetrics().widthPixels,
+                getResources().getDisplayMetrics().heightPixels);
+        // 屏幕长边 ×2 左右够清晰（HONOR 300 Pro 2700 → 5400 太大，封顶 2200）
+        longSide = Math.min(PdfPageRenderer.TARGET_LONG_SIDE, Math.max(1400, longSide));
+        return mPageRenderer.renderPage(index, longSide);
     }
 
     private Bitmap renderGrayOrRgb(PdfDoc.ImageInfo img, byte[] pixels) {
@@ -492,9 +567,19 @@ public class PdfReaderActivity extends AppCompatActivity {
     protected void onDestroy() {
         mHandler.removeCallbacksAndMessages(null);
         mDecodeExecutor.shutdownNow();
+        // 解码线程可能还卡在 renderPage 里，等它退出再关 PdfRenderer（否则 close 时正在渲染会崩）
+        try {
+            mDecodeExecutor.awaitTermination(800, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
         if (mBatteryReceiver != null) {
             unregisterReceiver(mBatteryReceiver);
             mBatteryReceiver = null;
+        }
+        if (mPageRenderer != null) {
+            mPageRenderer.close();
+            mPageRenderer = null;
         }
         if (mDoc != null) {
             mDoc.close();

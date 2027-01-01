@@ -2,9 +2,27 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.9.1 正式版，2027-01-01）
+## 当前状态（v1.9.2 正式版，2027-01-01）
 
-`bash tools/check.sh` 全绿（10 套 / 2816 条 + PdfCheck 24 条，失败 0）。v1.9.1 加入**真正的 PDF 阅读**（重点是扫描版 / 纯图片 PDF）：自带 PDF 容器解析 + CCITT G4 传真解码，把《印度对华战争》（11 MB、559 页、每页一张 832×1192 / 736×1142 的 1-bit 传真图，无字体无文字）整本正确显示；新 `PdfReaderActivity` 整页位图 + 翻页 / 跳页 / 双指缩放 / 进度保存，书架副标题显示 `N 页 · 进度 · PDF`。
+`bash tools/check.sh` 全绿（10 套 / 2816 条 + PdfCheck 24 条，失败 0）。v1.9.2 让**书架上其他类型的 PDF 也能正常显示**：纯文字 PDF（合同、社保参保证明、登记申请书）、图文混排的电子发票 / 电子保单（logo、二维码、表格、印章）、整页扫描图藏在 Form XObject 或滤镜链 / ASCII85 里的 PDF，全部整页渲染正确；同时修了 `PdfDoc` 两个解析 bug（xref 流 / 对象流），原来「xref 流解析失败」打不开的 PDF 现在能打开，《舰船知识》从 15 页恢复为 36 页。
+
+### v1.9.2 变更（2027-01-01）
+
+- **双路径渲染**（`ui/PdfReaderActivity.java`）：每页只有一张占满页面的扫描图（滤镜为 CCITT* / CCF* 或 DCTDecode，且图宽高 ≥ 页宽高的 50%，`/Rotate` 90/270 时宽高互换）→ 走自带解码（`decodeScanImage`，原 CCITT G4 / DCT / Flate 逻辑）；其余页面（纯文字、图文混排、Form XObject、滤镜链 `[/FlateDecode/DCTDecode]`、`[/ASCII85Decode/DCTDecode]`、多图 + SMask 等）→ 整页交给系统 `android.graphics.pdf.PdfRenderer`（PDFium）。页数以系统 `PdfRenderer.pageCount()` 为准，`PdfDoc.open` 失败（加密 / 结构特殊）则 `mDoc = null` 只走系统渲染
+- **新增 `service/PdfPageRenderer.java`**（~110 行）：`ParcelFileDescriptor.open(file, MODE_READ_ONLY)` → `new PdfRenderer(pfd)`；`pageCount()`；`renderPage(index, longSide)`：`openPage` → 按 `longSide = min(2200, max(1400, max(屏幕宽, 屏幕高)))` 等比缩放 → `Bitmap.createBitmap(bw, bh, ARGB_8888)` → `eraseColor(WHITE)` → `page.render(bmp, null, null, RENDER_MODE_FOR_DISPLAY)` → `finally page.close()`；位图超 32 MB 减半重算；`openIfNeeded` 捕 `SecurityException`（加密 PDF）转 `IOException("加密的 PDF 打不开")`；`close()` 幂等；全部 `synchronized`
+- **`PdfDoc` 两个真 bug**：
+  - `readXrefStream(pos)`：startxref 指向的是 `N G obj` 开头（不是对象体），原代码直接 `parseObjectAt((int) pos)` 解析出数字 `N` 不是 Stream → 抛「xref 流解析失败」。修法：先用 `Parser` 读 3 个 token，第 3 个是 `"obj"` 就从 `head.mPos` 解析对象体；同时补 `/DecodeParms<</Columns N/Predictor 12>>` 的 PNG 预测器还原 `undoPngPredictor(data, cols, 1)`（行首 `ft` 0~4：None / Sub / Up / Average / Paeth）
+  - `readFromObjectStream` 头部循环：`readInt` 先跳空白再 `while (data[p] != ' ') p++` 把偏移数字也吞掉，导致偏移读成 0。修法：新增 `parseInt(byte[] data, int from, int to)`，按「跳空白 → 读数字区间 → 跳空白 → 读数字区间」成对解析 `objNum offset`
+- **`ShelfActivity.importPdf`**：页数先问 `new PdfPageRenderer(temp).pageCount()`（finally close），失败或 ≤ 0 再退回 `PdfDoc.open(temp).pageCount()`；都拿不到才抛「这本 PDF 里没找到页面，可能不是标准文件」
+- **自检**：`bash tools/check.sh` 全绿（10 套 2816 条 + PdfCheck 24 条，失败 0，未加新断言）
+- **离线普查（18 本手机上的 PDF，PyMuPDF 2.3 + 自带 `PdfDoc` 逐本对照）**：纯文字（合伙协议 10 页 / 登记申请书 10 页 / 常州社保 1 页 / 成都社保 1 页横版 1978 个文字算子）、文字 + 多 logo 发票（2511 等 6 份 + ceea4a 2 份，xref 流 + PNG 预测器 + Indexed + SMask）、图文混排电子保单 4 份（滤镜链 Flate+DCT、ICCBased、Indexed + PNG predictor 15、SMask）、Form XObject 封装 05712（15 页）、ASCII85 + DCT 整页图 1从水手到囚徒（137 页）、对象流页树 舰船知识（36 页）、DCT 整页图 004东郭先生（84 页）、CCITT G4 整页图 印度对华战争（559 页）
+- **HONOR 300 Pro 真机（`AB8DUT4B20000347`，Android 17 / SDK 37）v1.9.2 逐本导入验证**：
+  - 纯文字：《合伙协议（有限合伙）》第 1 / 6 页文字清晰；《合伙企业登记（备案）申请书》第 1 页表格 + 标题正常（10 页）；《常州市社会保险个人社保参保证明》1/1 标题 + 二维码 + 表格 + 水印正常；《成都市社会保险个人社保参保证明》1/1 横版表格正常
+  - 图文混排：《电子保单_PDAA202551010001031390》3 页全看（logo / 二维码 / 表格 / 红色印章）；《电子保单_PDZA202551010001173865》3 页全看；《电子保单_PDAA202451010001021797》3 页（含绿色底纹 + 水印 + 印章）；《25117000001244877521》发票 1/1；《ceea4a2aacc44a4e82cf031c9bf5e09d》发票 1/1（v1.9.1 打不开）；《ceea4a2aacc44a4e82cf031c9bf5e09d-1》1/1；《d93c3e07c51a4e44bbb3cbb005eed275》1/1；《26117000000362774610》发票 1/1
+  - 其它：`05712b17c98dc3c90bb1b1cabb1800f0`（Form XObject）15 页；《1从水手到囚徒》137 页，第 1 / 3 页正常；《[舰船知识][198203][30]》36 页（书架显示 36 页，跳页到 36/36 显示正常，v1.9.1 只解析出 15 页）；回归《印度对华战争》559 页、《004东郭先生》84 页走自带解码路径显示不变
+  - 测试完删掉全部临时导入条目，书架恢复原有 3 本 PDF
+- **未验证**：Leaf3（Android 11 / SDK 30）未装 v1.9.2（`PdfRenderer` 是 API 21 就有，理论兼容，但未实测）；加密 PDF 走 `PdfPageRenderer` 的异常路径未构造样本实测
+- **版本**：`versionCode 22` / `versionName 1.9.2`，release 包 42,830,616 B，md5 `0614a0a9abe55b1d14462c303e2cc035`，sha256 `ad4b4bd1d394b4021ae54b428e16c8a3fbf5bcf8ba7417145142d231fe035b53`
 
 ### v1.9.1 变更（2027-01-01）
 

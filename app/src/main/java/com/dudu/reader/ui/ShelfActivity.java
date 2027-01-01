@@ -40,6 +40,7 @@ import com.dudu.reader.service.Chapter;
 import com.dudu.reader.service.ChapterBuilder;
 import com.dudu.reader.service.ChapterResolver;
 import com.dudu.reader.service.PdfDoc;
+import com.dudu.reader.service.PdfPageRenderer;
 import com.dudu.reader.service.TextDecoder;
 
 import java.io.File;
@@ -446,25 +447,39 @@ public class ShelfActivity extends AppCompatActivity {
     }
 
     /**
-     * 导入 PDF：探一次页数（不整本解码，只看页树），原文件按 id 存到私有目录。
+     * 导入 PDF：探一次页数，原文件按 id 存到私有目录。
+     * 页数先问系统 PdfRenderer（PDFium，和阅读页画图的是同一方），失败再退回自带 PdfDoc。
      * 老的「假导入」条目（以前 PDF 被当文本解成乱码）按同名+同体积查到后原地覆盖：
      * 清掉旧的正文字符数、章节表，改成 PDF 的字段。
      */
     private BookService.Book importPdf(String name, String title, File temp) throws IOException {
-        int pageCount;
-        PdfDoc doc = null;
+        int pageCount = 0;
+        PdfPageRenderer renderer = null;
         try {
-            doc = PdfDoc.open(temp);
-            pageCount = doc.pageCount();
-            if (pageCount <= 0) {
-                throw new IllegalStateException("这本 PDF 里没找到页面，可能不是标准文件");
-            }
-        } catch (PdfDoc.PdfException e) {
-            throw new IllegalStateException("PDF 解析失败：" + e.getMessage());
+            renderer = new PdfPageRenderer(temp);
+            pageCount = renderer.pageCount();
+        } catch (IOException | RuntimeException e) {
+            pageCount = 0;
         } finally {
-            if (doc != null) {
-                doc.close();
+            if (renderer != null) {
+                renderer.close();
             }
+        }
+        if (pageCount <= 0) {
+            PdfDoc doc = null;
+            try {
+                doc = PdfDoc.open(temp);
+                pageCount = doc.pageCount();
+            } catch (PdfDoc.PdfException e) {
+                throw new IllegalStateException("PDF 解析失败：" + e.getMessage());
+            } finally {
+                if (doc != null) {
+                    doc.close();
+                }
+            }
+        }
+        if (pageCount <= 0) {
+            throw new IllegalStateException("这本 PDF 里没找到页面，可能不是标准文件");
         }
         synchronized (mBookLock) {
             long size = temp.length();

@@ -306,13 +306,32 @@ public class PdfDoc {
 
     /** 读 PDF 1.5+ 的 xref 流对象，返回 /Prev（没有则 -1） */
     private long readXrefStream(long pos) throws IOException, PdfException {
-        Object obj = parseObjectAt((int) pos, null);
+        // 偏移处可能是 "N G obj" 开头（绝大多数情况），跳过它再解析正文
+        int objPos = (int) pos;
+        Parser head = new Parser(null, pos, this);
+        String t1 = head.readToken();
+        String t2 = head.readToken();
+        String t3 = head.readToken();
+        if ("obj".equals(t3) && !t1.isEmpty() && !t2.isEmpty()) {
+            objPos = (int) head.mPos;
+        }
+        Object obj = parseObjectAt(objPos, null);
         if (!(obj instanceof Stream)) {
             throw new PdfException("xref 流解析失败 @" + pos);
         }
         Stream st = (Stream) obj;
         Map<String, Object> dict = st.dict;
         byte[] data = decodeStream(st);
+        // xref 流常带 PNG 预测器（/DecodeParms <</Columns N /Predictor 12>>）
+        Map<String, Object> xdp = mapOf(resolve(dict.get("DecodeParms")));
+        int predictor = xdp != null ? intOf(resolve(xdp.get("Predictor")), 1) : 1;
+        if (predictor >= 10) {
+            int cols = xdp != null ? intOf(resolve(xdp.get("Columns")), 0) : 0;
+            if (cols <= 0) {
+                throw new PdfException("xref 流预测器缺少 /Columns");
+            }
+            data = undoPngPredictor(data, cols, 1);
+        }
         Object wObj = dict.get("W");
         if (!(wObj instanceof List)) {
             throw new PdfException("xref 流缺少 /W");
@@ -441,13 +460,20 @@ public class PdfDoc {
         int p = 0;
         int targetOff = -1;
         for (int i = 0; i < n; i++) {
-            int objNum = readInt(data, p);
+            // 对象流头部是成对的 "对象号 相对偏移"（空白分隔）：
+            // 先读对象号，跳过空白，再读偏移；两个数字各自读到非数字为止
             p = skipSpaces(data, p);
-            while (p < data.length && data[p] != ' ' && data[p] != '\n' && data[p] != '\r') {
+            int numStart = p;
+            while (p < data.length && data[p] >= '0' && data[p] <= '9') {
                 p++;
             }
-            int off = readInt(data, p);
+            int objNum = parseInt(data, numStart, p);
             p = skipSpaces(data, p);
+            int offStart = p;
+            while (p < data.length && data[p] >= '0' && data[p] <= '9') {
+                p++;
+            }
+            int off = parseInt(data, offStart, p);
             if (objNum == num) {
                 targetOff = off;
                 break;
@@ -475,6 +501,22 @@ public class PdfDoc {
             p++;
         }
         return p;
+    }
+
+    /** data[from,to) 是十进制数字串，转成 int（空串或非数字返回 0） */
+    private static int parseInt(byte[] data, int from, int to) {
+        if (to <= from) {
+            return 0;
+        }
+        int v = 0;
+        for (int i = from; i < to; i++) {
+            byte b = data[i];
+            if (b < '0' || b > '9') {
+                return 0;
+            }
+            v = v * 10 + (b - '0');
+        }
+        return v;
     }
 
     /** 解析从 pos 开始的 PDF 对象（不处理 stream 关键字，遇到就停） */
@@ -915,6 +957,45 @@ public class PdfDoc {
         } catch (IOException e) {
             throw new PdfException("图像数据读取失败：" + e.getMessage());
         }
+    }
+
+    /** PNG 预测器（predictor 10~15）还原：xref 流用（每行 1 字节滤镜类型 + cols 字节数据） */
+    private static byte[] undoPngPredictor(byte[] data, int cols, int colors) {
+        int bpp = Math.max(1, colors);
+        int stride = cols + 1;
+        int rows = data.length / stride;
+        byte[] out = new byte[rows * cols];
+        byte[] prev = new byte[cols];
+        for (int r = 0; r < rows; r++) {
+            int ft = data[r * stride] & 0xFF;
+            int src = r * stride + 1;
+            int dst = r * cols;
+            for (int i = 0; i < cols; i++) {
+                int x = data[src + i] & 0xFF;
+                int a = i >= bpp ? (out[dst + i - bpp] & 0xFF) : 0;
+                int b = prev[i] & 0xFF;
+                int c = i >= bpp ? (prev[i - bpp] & 0xFF) : 0;
+                int v;
+                switch (ft) {
+                    case 1: v = x + a; break;
+                    case 2: v = x + b; break;
+                    case 3: v = x + ((a + b) >> 1); break;
+                    case 4: {
+                        int p = a + b - c;
+                        int pa = Math.abs(p - a);
+                        int pb = Math.abs(p - b);
+                        int pc = Math.abs(p - c);
+                        int pr = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+                        v = x + pr;
+                        break;
+                    }
+                    default: v = x; break;
+                }
+                out[dst + i] = (byte) v;
+            }
+            System.arraycopy(out, dst, prev, 0, cols);
+        }
+        return out;
     }
 
     /** PNG 预测器（predictor 10~15）还原 */
