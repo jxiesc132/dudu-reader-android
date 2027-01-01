@@ -8,12 +8,17 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -43,9 +48,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * 书架页：导入书籍、列出书籍、长按菜单（置顶 / 删除）、点书进阅读页。
+ * 书架页：导入书籍、列出书籍、搜索书名、按分类筛选、长按菜单（置顶 / 分类 / 删除）、点书进阅读页。
  * 配色、圆角卡片与胶囊按钮跟阅读页同一套（走 ReaderSettings 当前主题）。
  *
  * @author AI-Generated
@@ -56,8 +62,8 @@ public class ShelfActivity extends AppCompatActivity {
     private static final String MSG_OUT_OF_MEMORY = "文件太大，手机内存不够，没能导入";
     private static final String MSG_SYSTEM_UNSUPPORTED = "这台设备的系统版本跑不动这个文件的解析";
     private static final String TAG = "ShelfActivity";
-    /** 「导入书籍」主按钮最小高度（dp）：墨水屏上按钮太扁不好点，给足触摸高度 */
-    private static final int IMPORT_BTN_MIN_HEIGHT_DP = 64;
+    /** 顶栏「导入书籍」上下内边距（dp）：比「关于」稍大一点，仍低于标题四个字的字高 */
+    private static final int IMPORT_BTN_PAD_V_DP = 3;
     private static final int BUF_SIZE = 8192;
     /** 关于页里的第三方组件说明 */
     private static final String ABOUT_LICENSES = "第三方组件：\n"
@@ -74,6 +80,10 @@ public class ShelfActivity extends AppCompatActivity {
     private TextView mTitleLabel;
     private Button mImportBtn;
     private Button mAboutBtn;
+    private EditText mSearchInput;
+    private Button mSearchClear;
+    private HorizontalScrollView mCategoryScroll;
+    private LinearLayout mCategoryRow;
     private Theme.Palette mPalette;
     /** 应用内更新提示 */
     private UpdatePrompt mUpdatePrompt;
@@ -81,6 +91,12 @@ public class ShelfActivity extends AppCompatActivity {
     private boolean mIsImporting = false;
     /** 书架读写锁：导入线程与主线程刷新互斥 */
     private final Object mBookLock = new Object();
+    /** 最近一次从 BookService 取回的全部书目（已按最近活动排序），筛选只在这个列表上过滤 */
+    private List<BookService.Book> mAllBooks = new ArrayList<>();
+    /** 当前分类筛选：null = 全部，"" = 未分类，其余为分类名 */
+    private String mFilterCategory = null;
+    /** 当前搜索关键词（已去空白、小写） */
+    private String mKeyword = "";
 
     private final ActivityResultLauncher<String[]> mOpenFile =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
@@ -101,6 +117,10 @@ public class ShelfActivity extends AppCompatActivity {
         mEmptyHint = findViewById(R.id.emptyHint);
         mImportBtn = findViewById(R.id.importBtn);
         mAboutBtn = findViewById(R.id.aboutBtn);
+        mSearchInput = findViewById(R.id.searchInput);
+        mSearchClear = findViewById(R.id.searchClear);
+        mCategoryScroll = findViewById(R.id.categoryScroll);
+        mCategoryRow = findViewById(R.id.categoryRow);
         mBookService = new BookService(getFilesDir().getAbsolutePath());
         RecyclerView list = findViewById(R.id.bookList);
         list.setLayoutManager(new LinearLayoutManager(this));
@@ -112,6 +132,26 @@ public class ShelfActivity extends AppCompatActivity {
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "application/x-mobipocket-ebook", "application/vnd.amazon.ebook", "*/*"}));
         mAboutBtn.setOnClickListener(v -> showAboutDialog());
+        mSearchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                String key = s == null ? "" : s.toString().trim().toLowerCase(Locale.ROOT);
+                if (key.equals(mKeyword)) {
+                    return;
+                }
+                mKeyword = key;
+                applyFilter();
+            }
+        });
+        mSearchClear.setOnClickListener(v -> mSearchInput.setText(""));
         mUpdatePrompt = new UpdatePrompt(this);
         refresh();
         mUpdatePrompt.checkOnStart();
@@ -139,10 +179,10 @@ public class ShelfActivity extends AppCompatActivity {
         startActivity(intent);
     }
 
-    /** 长按书籍卡片：置顶 / 删除 */
+    /** 长按书籍卡片：置顶 / 分类 / 删除 */
     private void showBookMenu(BookService.Book book) {
         boolean isPin = !book.mIsPinned;
-        String[] items = {isPin ? "置顶" : "取消置顶", "删除本书"};
+        String[] items = {isPin ? "置顶" : "取消置顶", getString(R.string.category_menu), "删除本书"};
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(book.mTitle)
                 .setItems(items, (d, which) -> {
@@ -152,6 +192,8 @@ public class ShelfActivity extends AppCompatActivity {
                         }
                         Toast.makeText(this, isPin ? "已置顶" : "已取消置顶", Toast.LENGTH_SHORT).show();
                         refresh();
+                    } else if (which == 1) {
+                        showCategoryDialog(book);
                     } else {
                         confirmRemove(book);
                     }
@@ -159,6 +201,57 @@ public class ShelfActivity extends AppCompatActivity {
                 .create();
         dialog.show();
         UiStyle.styleDialog(dialog, palette());
+    }
+
+    /** 给一本书设置分类：输入新分类名，或点一下已有分类直接填入 */
+    private void showCategoryDialog(BookService.Book book) {
+        View content = LayoutInflater.from(this).inflate(R.layout.dialog_book_category, null);
+        final EditText input = content.findViewById(R.id.categoryInput);
+        final LinearLayout choices = content.findViewById(R.id.categoryChoices);
+        final HorizontalScrollView choiceScroll = content.findViewById(R.id.categoryChoiceScroll);
+        input.setText(book.mCategory == null ? "" : book.mCategory);
+        input.setSelection(input.getText().length());
+        List<String> categories = BookService.categoriesOf(mAllBooks);
+        if (categories.isEmpty()) {
+            choiceScroll.setVisibility(View.GONE);
+        } else {
+            float density = getResources().getDisplayMetrics().density;
+            int gap = Math.round(8 * density);
+            for (final String category : categories) {
+                Button chip = new Button(this);
+                chip.setText(category);
+                chip.setAllCaps(false);
+                PillButton.styleCompact(chip, palette(), false, true);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.setMarginEnd(gap);
+                chip.setLayoutParams(lp);
+                chip.setOnClickListener(v -> {
+                    input.setText(category);
+                    input.setSelection(input.getText().length());
+                });
+                choices.addView(chip);
+            }
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("分类：" + book.mTitle)
+                .setView(content)
+                .setPositiveButton(R.string.category_save, (d, w) -> applyCategory(book, input.getText().toString()))
+                .setNegativeButton("取消", null)
+                .setNeutralButton(R.string.category_clear, (d, w) -> applyCategory(book, ""))
+                .create();
+        dialog.show();
+        UiStyle.styleDialog(dialog, palette());
+    }
+
+    /** 写入分类并刷新书架；若当前正筛在别的分类下，那本书会从列表里消失 */
+    private void applyCategory(BookService.Book book, String category) {
+        String next = BookService.normalizeCategory(category);
+        synchronized (mBookLock) {
+            mBookService.setCategory(book.mId, next);
+        }
+        Toast.makeText(this, next.isEmpty() ? "已清除分类" : "已分类：" + next, Toast.LENGTH_SHORT).show();
+        refresh();
     }
 
     /** 删除书籍前二次确认 */
@@ -203,27 +296,97 @@ public class ShelfActivity extends AppCompatActivity {
         return mPalette != null ? mPalette : Theme.paletteOf("paper");
     }
 
-    /** 按当前主题刷书架：底色、顶栏、标题、卡片、导入按钮 */
+    /** 按当前主题刷书架：底色、顶栏、标题、卡片、导入按钮、搜索框、分类条 */
     private void applyTheme() {
         mPalette = new ReaderSettings(this).palette();
         mRoot.setBackgroundColor(mPalette.mBg);
         mTopBar.setBackgroundColor(mPalette.mBorder);
         mTitleLabel.setTextColor(mPalette.mFg);
         mEmptyHint.setTextColor(mPalette.mSub);
-        PillButton.style(mImportBtn, mPalette, true, !mIsImporting, IMPORT_BTN_MIN_HEIGHT_DP);
-        PillButton.style(mAboutBtn, mPalette, false, true);
+        // 顶栏两个小胶囊：导入书籍放「关于」前面，用紧凑样式压到标题字高以内
+        PillButton.styleCompact(mImportBtn, mPalette, true, !mIsImporting, IMPORT_BTN_PAD_V_DP);
+        PillButton.styleCompact(mAboutBtn, mPalette, false, true);
+        mSearchInput.setTextColor(mPalette.mFg);
+        mSearchInput.setHintTextColor(mPalette.mSub);
+        mSearchInput.setBackgroundTintList(ColorStateList.valueOf(mPalette.mRuby));
+        PillButton.styleCompact(mSearchClear, mPalette, false, true);
         UiStyle.edgeToEdge(this, mPalette);
         UiStyle.applyInsets(mRoot, mTopBar);
+        renderCategoryRow();
         mAdapter.notifyDataSetChanged();
     }
 
+    /** 从 BookService 取回全部书目（走内存缓存），再套当前筛选条件 */
     private void refresh() {
-        List<BookService.Book> books;
         synchronized (mBookLock) {
-            books = mBookService.sortByRecent();
+            mAllBooks = mBookService.sortByRecent();
         }
-        mAdapter.setBooks(books);
-        mEmptyHint.setVisibility(books.isEmpty() ? View.VISIBLE : View.GONE);
+        // 当前筛选的分类已经不存在了（书被删 / 改了分类）就回到「全部」
+        if (mFilterCategory != null && !mFilterCategory.isEmpty()
+                && !BookService.categoriesOf(mAllBooks).contains(mFilterCategory)) {
+            mFilterCategory = null;
+        }
+        renderCategoryRow();
+        applyFilter();
+    }
+
+    /** 只按内存里的 mAllBooks 过滤，不读盘；书多时也只是一次线性扫描 */
+    private void applyFilter() {
+        List<BookService.Book> shown = BookService.filterBooks(mAllBooks, mFilterCategory, mKeyword);
+        mAdapter.setBooks(shown);
+        boolean isFiltering = mFilterCategory != null || !mKeyword.isEmpty();
+        if (mAllBooks.isEmpty()) {
+            mEmptyHint.setText(R.string.empty_shelf);
+            mEmptyHint.setVisibility(View.VISIBLE);
+        } else if (shown.isEmpty()) {
+            mEmptyHint.setText(mFilterCategory != null && mKeyword.isEmpty()
+                    ? R.string.shelf_filter_empty : R.string.shelf_search_empty);
+            mEmptyHint.setVisibility(View.VISIBLE);
+        } else {
+            mEmptyHint.setVisibility(View.GONE);
+        }
+        mSearchClear.setVisibility(mKeyword.isEmpty() ? View.GONE : View.VISIBLE);
+        // 筛选时把列表拉回顶部，免得停在第 50 项看不到过滤结果
+        RecyclerView list = findViewById(R.id.bookList);
+        if (isFiltering && list != null) {
+            list.scrollToPosition(0);
+        }
+    }
+
+    /** 重画分类筛选条：全部 / 未分类 / 各分类，当前选中的用实心胶囊 */
+    private void renderCategoryRow() {
+        if (mCategoryRow == null || mPalette == null) {
+            return;
+        }
+        mCategoryRow.removeAllViews();
+        float density = getResources().getDisplayMetrics().density;
+        int gap = Math.round(8 * density);
+        addCategoryChip(getString(R.string.category_all), null, gap);
+        addCategoryChip(getString(R.string.category_none), "", gap);
+        for (String category : BookService.categoriesOf(mAllBooks)) {
+            addCategoryChip(category, category, gap);
+        }
+        boolean show = !mAllBooks.isEmpty();
+        mCategoryScroll.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    /** 加一个分类筛选胶囊；category 为 null 表示「全部」 */
+    private void addCategoryChip(String label, final String category, int gap) {
+        Button chip = new Button(this);
+        chip.setText(label);
+        chip.setAllCaps(false);
+        boolean selected = category == null ? mFilterCategory == null : category.equals(mFilterCategory);
+        PillButton.styleCompact(chip, mPalette, selected, true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMarginEnd(gap);
+        chip.setLayoutParams(lp);
+        chip.setOnClickListener(v -> {
+            mFilterCategory = category;
+            renderCategoryRow();
+            applyFilter();
+        });
+        mCategoryRow.addView(chip);
     }
 
     /** 后台导入：读文件、解析、落盘都在导入线程，完成后回主线程打开 */

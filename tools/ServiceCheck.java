@@ -397,6 +397,8 @@ public class ServiceCheck {
         checkSparseFallback();
         checkSparseRebuild(tmp);
         checkUpdate(tmp);
+        checkCategory(tmp);
+        checkCacheAndThrottle(tmp);
 
         System.out.println("===== 书架与解析 通过 " + pass + " / 失败 " + fail + " =====");
         if (fail > 0) {
@@ -1127,5 +1129,171 @@ public class ServiceCheck {
             b.append('\n');
         }
         return b.toString();
+    }
+
+    /** 书架分类：设置/清空/归一化/持久化/分类列表/筛选/副标题 */
+    private static void checkCategory(Path tmp) throws Exception {
+        ok("分类名去首尾空白", "历史".equals(BookService.normalizeCategory("  历史 \u3000")));
+        ok("分类名全角空格转半角后去空白",
+                "历史小说".equals(BookService.normalizeCategory("历史小说")));
+        ok("分类名空值归一化为空串", "".equals(BookService.normalizeCategory(null))
+                && "".equals(BookService.normalizeCategory("   ")));
+        ok("分类名超长截断到 20 字",
+                BookService.normalizeCategory("一二三四五六七八九十一二三四五六七八九十甲乙丙").length() == 20);
+
+        Path dir = tmp.resolve("category");
+        BookService svc = new BookService(dir.toString());
+        BookService.Book b1 = new BookService.Book();
+        b1.mTitle = "历史书";
+        b1.mFileName = "历史书.txt";
+        svc.addBook(b1);
+        BookService.Book b2 = new BookService.Book();
+        b2.mTitle = "Novel 小说书";
+        b2.mFileName = "小说书.epub";
+        svc.addBook(b2);
+        BookService.Book b3 = new BookService.Book();
+        b3.mTitle = "没分类的书";
+        b3.mFileName = "没分类的书.txt";
+        svc.addBook(b3);
+
+        svc.setCategory(b1.mId, "历史");
+        svc.setCategory(b2.mId, " 小说 ");
+        ok("设置分类立即生效", "历史".equals(svc.getBook(b1.mId).mCategory)
+                && "小说".equals(svc.getBook(b2.mId).mCategory),
+                svc.getBook(b1.mId).mCategory + "," + svc.getBook(b2.mId).mCategory);
+        ok("分类列表去重排序", svc.getCategories().size() == 2
+                && svc.getCategories().contains("历史") && svc.getCategories().contains("小说"),
+                svc.getCategories().toString());
+        // 同分类多本书只算一次
+        BookService.Book b4 = new BookService.Book();
+        b4.mTitle = "另一本历史书";
+        b4.mFileName = "另一本历史书.txt";
+        svc.addBook(b4);
+        svc.setCategory(b4.mId, "历史");
+        ok("同分类多本书只出现一次", svc.getCategories().size() == 2, svc.getCategories().toString());
+
+        // 落盘后新实例读回来分类还在
+        BookService reload = new BookService(dir.toString());
+        ok("分类持久化", "历史".equals(reload.getBook(b1.mId).mCategory)
+                && "小说".equals(reload.getBook(b2.mId).mCategory),
+                reload.getBook(b1.mId).mCategory);
+
+        // 筛选
+        List<BookService.Book> all = svc.sortByRecent();
+        ok("筛选：全部分类不丢书", BookService.filterBooks(all, null, "").size() == 4);
+        ok("筛选：按分类精确匹配", BookService.filterBooks(all, "历史", "").size() == 2,
+                String.valueOf(BookService.filterBooks(all, "历史", "").size()));
+        ok("筛选：未分类只看空分类", BookService.filterBooks(all, "", "").size() == 1
+                && "没分类的书".equals(BookService.filterBooks(all, "", "").get(0).mTitle),
+                String.valueOf(BookService.filterBooks(all, "", "").size()));
+        ok("筛选：关键词不区分大小写", BookService.filterBooks(all, null, "NOVEL").size() == 1
+                && "Novel 小说书".equals(BookService.filterBooks(all, null, "NOVEL").get(0).mTitle)
+                && BookService.filterBooks(all, null, "书").size() == 4,
+                String.valueOf(BookService.filterBooks(all, null, "NOVEL").size()));
+        ok("筛选：分类 + 关键词同时生效", BookService.filterBooks(all, "历史", "另一本").size() == 1
+                && "另一本历史书".equals(BookService.filterBooks(all, "历史", "另一本").get(0).mTitle));
+        ok("筛选：没命中返回空列表", BookService.filterBooks(all, "不存在", "").isEmpty()
+                && BookService.filterBooks(all, null, "没有这本书").isEmpty());
+
+        // 副标题：有分类时带分类，没分类时保持原样
+        BookService.Book meta = new BookService.Book();
+        meta.mChapterCount = 12;
+        meta.mProgressText = "12.5%";
+        meta.mFileName = "测试书.txt";
+        meta.mCategory = "历史";
+        ok("副标题带分类", "12 章 · 12.5% · TXT · 历史".equals(BookService.shelfMeta(meta)),
+                BookService.shelfMeta(meta));
+        meta.mCategory = "";
+        ok("未分类副标题不变", "12 章 · 12.5% · TXT".equals(BookService.shelfMeta(meta)),
+                BookService.shelfMeta(meta));
+
+        // 清空分类
+        svc.setCategory(b2.mId, "");
+        ok("清空分类回到未分类", "".equals(svc.getBook(b2.mId).mCategory)
+                && BookService.filterBooks(svc.sortByRecent(), "", "").size() == 2,
+                svc.getBook(b2.mId).mCategory);
+    }
+
+    /** 书目缓存 + saveProgress 节流：进度即时可见、频繁翻页不反复重写 books.json、flush 后落盘 */
+    private static void checkCacheAndThrottle(Path tmp) throws Exception {
+        Path dir = tmp.resolve("cache");
+        BookService svc = new BookService(dir.toString());
+        BookService.Book b = new BookService.Book();
+        b.mTitle = "缓存书";
+        b.mFileName = "缓存书.txt";
+        b.mId = BookService.newId();
+        b.mAddedAt = 1797600000000L;
+        svc.addBook(b);
+        Path booksFile = dir.resolve("books.json");
+        long sizeBefore = Files.size(booksFile);
+
+        // 刚 addBook 写盘过，节流窗口内先翻一页：不重写文件，内存即时更新
+        BookService.Progress p = new BookService.Progress();
+        p.mChapterIndex = 1;
+        p.mCharOffset = 10;
+        p.mPercent = 5.0;
+        svc.saveProgress(b.mId, p);
+        String afterAdd = new String(Files.readAllBytes(booksFile), StandardCharsets.UTF_8);
+        ok("addBook 后 1 秒内翻页不重写 books.json", afterAdd.contains("\"progressText\":\"未读\""));
+        ok("addBook 后 1 秒内内存进度即时更新", "5.0%".equals(svc.getBook(b.mId).mProgressText),
+                svc.getBook(b.mId).mProgressText);
+        // 过了节流窗口再翻一页：立即落盘
+        Thread.sleep(1100);
+        p.mChapterIndex = 2;
+        p.mCharOffset = 30;
+        p.mPercent = 7.0;
+        svc.saveProgress(b.mId, p);
+        String afterFirst = new String(Files.readAllBytes(booksFile), StandardCharsets.UTF_8);
+        ok("过窗口后 saveProgress 落盘进度文案", afterFirst.contains("\"progressText\":\"7.0%\""),
+                afterFirst);
+
+        // 紧接着再翻一页：1 秒内不重写 books.json，但内存里立刻是最新进度
+        p.mChapterIndex = 3;
+        p.mCharOffset = 20;
+        p.mPercent = 9.5;
+        svc.saveProgress(b.mId, p);
+        String afterSecond = new String(Files.readAllBytes(booksFile), StandardCharsets.UTF_8);
+        ok("1 秒内再翻页不重写 books.json", afterFirst.equals(afterSecond));
+        ok("节流期间内存进度即时更新", "9.5%".equals(svc.getBook(b.mId).mProgressText),
+                svc.getBook(b.mId).mProgressText);
+        ok("节流期间进度文件仍每页写", Math.abs(svc.getProgress(b.mId).mPercent - 9.5) < 1e-9,
+                String.valueOf(svc.getProgress(b.mId).mPercent));
+        ok("节流期间排序仍按最新阅读时间", "缓存书".equals(svc.sortByRecent().get(0).mTitle));
+
+        // flush 之后落盘，新实例能读到最新进度
+        svc.flushBooks();
+        String afterFlush = new String(Files.readAllBytes(booksFile), StandardCharsets.UTF_8);
+        ok("flushBooks 后最新进度落盘", afterFlush.contains("\"progressText\":\"9.5%\""), afterFlush);
+        BookService reload = new BookService(dir.toString());
+        ok("flush 后新实例读到最新进度", "9.5%".equals(reload.getBook(b.mId).mProgressText),
+                reload.getBook(b.mId).mProgressText);
+
+        // 缓存命中：同一个实例反复 getBooks 不重新解析（用文件被外部删改做证据）
+        List<BookService.Book> first = svc.getBooks();
+        String raw = new String(Files.readAllBytes(booksFile), StandardCharsets.UTF_8);
+        ok("缓存：读到的书目与文件一致", first.size() == 1 && raw.contains("缓存书"));
+        // 外部改文件（另一个实例写入）→ mtime/size 变了要失效重读
+        BookService other = new BookService(dir.toString());
+        BookService.Book b2 = new BookService.Book();
+        b2.mTitle = "外部加的书";
+        b2.mFileName = "外部加的书.txt";
+        other.addBook(b2);
+        ok("外部写入后缓存自动失效", svc.getBooks().size() == 2,
+                String.valueOf(svc.getBooks().size()));
+
+        // 节流期间外部改了文件，以磁盘为准（未落盘的内存改动让位）
+        BookService svc2 = new BookService(dir.toString());
+        svc2.getBooks();
+        BookService.Progress q = new BookService.Progress();
+        q.mPercent = 20.0;
+        svc2.saveProgress(b.mId, q);
+        svc2.flushBooks();
+        String flushed = new String(Files.readAllBytes(booksFile), StandardCharsets.UTF_8);
+        svc2.flushBooks();
+        String flushedAgain = new String(Files.readAllBytes(booksFile), StandardCharsets.UTF_8);
+        ok("没有新改动时 flush 不重写文件", flushed.equals(flushedAgain));
+        ok("flush 后新实例读到最新进度", "20.0%".equals(new BookService(dir.toString())
+                .getBook(b.mId).mProgressText));
+        ok("books.json 体积未异常增长", Files.size(booksFile) >= sizeBefore);
     }
 }

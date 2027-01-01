@@ -2558,6 +2558,8 @@ public class ReaderActivity extends AppCompatActivity {
                     / mBook.mTotalChars * 100
                     : 0;
             mBookService.saveProgress(mBook.mId, progress);
+            // 翻页时 books.json 的写入被节流过，离开阅读页前把攒下的改动落盘，书架回来能看到最新进度
+            mBookService.flushBooks();
         }
     }
 

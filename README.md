@@ -2,9 +2,32 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.8.9 正式版，2027-01-01）
+## 当前状态（v1.9.0 正式版，2027-01-01）
 
-`bash tools/check.sh` 全绿（10 套 / 2785 条断言，失败 0）。v1.8.9 修 TXT 章节切分：针对「5 本 txt 只切出个位数章」加三条兜底规则（纯文字小标题 / 书名前缀卷 / BOM 回界）+ `前言|引言|导言` 进特殊章节，老书稀疏章节表打开时自动按新规则重建。v1.8.8 的 nio→File 与按钮加高见下方「v1.8.8 变更」。
+`bash tools/check.sh` 全绿（10 套 / 2816 条断言，失败 0）。v1.9.0 给书架补三样：**书可分类**（长按 → 分类…，顶栏下多一排分类筛选条）、**书名搜索框**（内存过滤不读盘）、**书目缓存 + 进度落盘节流**（书多时翻页不再每页重写 books.json）；**「导入书籍」挪到顶栏「关于」前面**并压到标题字高以内（Leaf3 实测 36px ≤ 标题 37px）。另在 Leaf3 上把 `/sdcard/Documents`、`/sdcard/Download`（含 `Lib`、`Books`、`WeChatDrop`）里能选中的 47 本逐本导入实测：**44 PASS + 3 本超大书 OOM 被兜住**。
+
+### v1.9.0 变更（2027-01-01）
+
+- **分类**：`BookService.Book.mCategory`（`books.json` 的 `category` 字段，缺省 `""`）；`normalizeCategory`（全角空格转半角、trim、`MAX_CATEGORY_LEN=20` 截断）；`setCategory(bookId, category)`（空串=清空）；`getCategories()` / `categoriesOf(books)`（去重、按名字排序）；`filterBooks(books, category, keyword)`（`null`=全部、`""`=未分类、其余按名字精确匹配，再叠加书名关键词小写包含）
+  - 书架顶栏下新增**分类筛选条**（`categoryScroll` / `categoryRow`，横向滚动）：`全部` / `未分类` / 每个分类一枚胶囊，选中实心、其余描边；分类不存在了（书删了/改了）自动回到「全部」
+  - 长按卡片菜单：置顶 / **分类…** / 删除。新增 `dialog_book_category.xml`：输入框 +「已有分类，点一下直接填入」的胶囊行 + 保存 / 清除分类
+  - `strings.xml` 新增：`shelf_search_hint` `shelf_search_clear` `category_all` `category_none` `category_hint` `category_input_hint` `category_existing` `category_menu` `category_save` `category_clear` `shelf_filter_empty` `shelf_search_empty`
+- **搜索**：`activity_shelf.xml` 新增 `searchBar`（`searchInput` EditText + `searchClear` 清空按钮，有字才显示）；`TextWatcher` 里 trim + 小写后存 `mKeyword`，只调 `applyFilter()` 在内存 `mAllBooks` 上线性过滤，不读盘；筛选时列表 `scrollToPosition(0)`；空结果文案分「分类下还没有书」与「没找到这本书」两种
+- **缓存 + 节流**（书多时翻页慢）：
+  - `BookService.readBooks()` 加内存缓存 `mCachedBooks`，用 `books.json` 的 `mtime + size` 判失效；`writeBooks` 同步更新缓存与时间戳
+  - `saveProgress` 不再每页整表重写 `books.json`：内存里更新 `lastReadAt` / `progressText` 并置 `mBooksDirty`，`PROGRESS_WRITE_INTERVAL_MS=1000L` 内最多落盘一次；新增 `flushBooks()`，`ReaderActivity.onPause()` 末尾 `saveProgress + flushBooks` 兜底落盘
+  - `getBooks / sortByRecent / getBook / addBook / updateBook / removeBook / saveProgress / flushBooks / setCategory / getCategories` 全部 `synchronized`
+- **「导入书籍」按钮挪到顶栏**（`activity_shelf.xml`）：原底部整行大按钮删除，改到顶栏「关于」前面（`importBtn` 在 `aboutBtn` 左侧）；`PillButton.styleCompact(...)`（`COMPACT_PAD_H_DP=10` / `COMPACT_PAD_V_DP=2`，导入按钮 `IMPORT_BTN_PAD_V_DP=3`）压扁；Leaf3 实测按钮高 **36px**，标题「嘟嘟阅读」字高 **37px**
+- **自检**：`ServiceCheck.checkCategory`（分类归一化 / 截断 / 排序 / 筛选组合）+ `checkCacheAndThrottle`（缓存命中、mtime 失效、1 秒节流、flushBooks 落盘、并发安全）；书架与解析 200 → **231**，全量 2785 → **2816**（10 套全绿）
+- **Leaf3 真机（`6D6B80DF`，Android 11）**：v1.9.0 `adb install -r` Success（`versionCode=20 versionName=1.9.0`）；分类、搜索、缓存节流逐项点验通过；「导入书籍」在顶栏「关于」左边，按钮高 36px ≤ 标题 37px
+- **Leaf3 上 Documents / Download 逐本导入实测**（系统文件选择器 D-pad 选中 → 导入 → `loadBook` 日志 → 翻一页页脚 → 回书架核对卡片）：**47 项 = 44 PASS + 3 EXPECTED-OOM**
+  - `Documents`（文档视图 Documents 文件夹，15 项 = 7 txt + 8 pdf）：**13 PASS + 2 OOM**。txt 7 本全过（三体全集 51 章、回到明朝当王爷 3 章 4.0s、北平无战事 95 章、知否 171 章、终宋 1366 章、赫尔曼·沃克-战争风云 67 章、战争与回忆 479 章）；pdf 6 本过（相对论 13.9s / 130662 页、第一次较量 3.4s、算法心得 13.5s / 130000 页、Grokking 6.7s / 60927 页、和小浩学算法 5.0s、算法的乐趣 3.3s）
+  - `Documents/Lib` 9 本 txt 全 PASS（宰执天下 9109 章、满唐华彩 1901、晚明 578、金军围城 1098、赘婿 1196、大明小学生 944、国民法医 1122、爸，这好像是北宋 530、大奉打更人 958）
+  - `Download/WeChatDrop`：二鬼子汉奸李富贵 401 章 PASS；`Download/Books`：覆汉 1539 章 PASS
+  - 搜索命中（文档视图只显示 txt/epub/pdf，mobi/azw3 要在 Leaf3 根视图搜索才看得到，显示为 BIN 文件）：mobi 18 本 PASS（《赤色黎明》205 章、大江大河 103、大明王朝1566 41、动手学深度学习 313、金庸作品全集 682、进击的智人 25、毛泽东选集全五卷 164、上帝掷骰子吗 14、绍宋 437、王小波全集 356、写给所有人的编程思维 39、雪中悍刀行 255、赘婿-赘婿 804、Fast8 红色 42、Fast8 坏小孩 22、OpenCV3编程入门 434、OpenCV图像处理 86、OpenCV计算机视觉编程攻略 300）；azw3 2 本 PASS（《国家意志》828 章、程序员必读之软件架构 469 章）
+  - **3 本 EXPECTED-OOM**（`catch (OutOfMemoryError)` 兜住 → Toast，进程未崩，回书架）：`深度学习与计算机视觉` 160MB PDF（321MB allocation）、`看漫画学Python` 85MB PDF（56.6MB allocation）、`古龙文集` 175MB mobi（67.3MB allocation，与 v1.8.8 结论一致）
+  - 过程中记下的 DocumentsUI 行为：文档视图下 `Documents` 文件夹只列 txt/epub/pdf，mobi/azw3 被过滤；搜索只搜当前目录不递归；`input tap` 点卡片无效，只能 D-pad（19/20/22/23）导航；滚过一屏后焦点会丢（`focused_item` 为 None）但 D-pad 计数仍有效
+- **版本**：`versionCode 20` / `versionName 1.9.0`，release 包 42,805,984 B，md5 `422d7eaf6c307b782a2e83c9fe165287`，sha256 `be610e9180a082aec3cd2f2655941e09accd33abb47fdc43c722542412aa59dd`
 
 ### v1.8.9 变更（2027-01-01）
 

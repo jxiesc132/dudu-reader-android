@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,6 +38,8 @@ public class BookService {
         public long mTotalChars;
         public String mProgressText = "未读";
         public int mChapterCount;
+        /** 用户给书分的类，空串表示未分类 */
+        public String mCategory = "";
 
         public Map<String, Object> toMap() {
             Map<String, Object> map = new LinkedHashMap<>();
@@ -53,6 +56,7 @@ public class BookService {
             map.put("totalChars", mTotalChars);
             map.put("progressText", mProgressText);
             map.put("chapterCount", mChapterCount);
+            map.put("category", mCategory == null ? "" : mCategory);
             return map;
         }
 
@@ -77,6 +81,7 @@ public class BookService {
                 book.mProgressText = progressText;
             }
             book.mChapterCount = (int) Json.num(map.get("chapterCount"));
+            book.mCategory = Json.str(map.get("category"));
             return book;
         }
     }
@@ -118,6 +123,17 @@ public class BookService {
 
     private final File mRoot;
     private final File mBooksFile;
+    /** 书目缓存：书多时每次翻页都重读重解析 books.json 太慢（1000 本 26ms/次），
+     *  缓存后内存里直接取；外部改了文件（别的实例、测试）时按 mtime+size 自动失效 */
+    private List<Map<String, Object>> mCachedBooks;
+    private long mCachedMtime;
+    private long mCachedSize = -1;
+    /** 上次 saveProgress 写 books.json 的时间，用于节流：翻页时不每次都整表重写 */
+    private long mLastBooksWriteAt;
+    /** 内存里有没落盘的改动（saveProgress 节流期间） */
+    private boolean mBooksDirty;
+    /** saveProgress 里 books.json 的节流间隔：翻页再快也不必每页重写整张表 */
+    private static final long PROGRESS_WRITE_INTERVAL_MS = 1000L;
 
     public BookService(String rootDir) {
         mRoot = new File(rootDir);
@@ -134,10 +150,23 @@ public class BookService {
     }
 
     private List<Map<String, Object>> readBooks() {
+        if (mCachedBooks != null) {
+            long mtime = mBooksFile.isFile() ? mBooksFile.lastModified() : 0;
+            long size = mBooksFile.isFile() ? mBooksFile.length() : -1;
+            if (mtime == mCachedMtime && size == mCachedSize) {
+                return mCachedBooks;
+            }
+            // 磁盘被别的实例改过：以磁盘为准，未落盘的内存改动作废
+            mBooksDirty = false;
+        }
         List<Map<String, Object>> books = readBooksRaw();
         if (healBooks(books)) {
             writeBooks(books);
+            return books;
         }
+        mCachedBooks = books;
+        mCachedMtime = mBooksFile.isFile() ? mBooksFile.lastModified() : 0;
+        mCachedSize = mBooksFile.isFile() ? mBooksFile.length() : -1;
         return books;
     }
 
@@ -328,12 +357,17 @@ public class BookService {
         try {
             FileIo.ensureDir(mRoot);
             FileIo.writeText(mBooksFile, Json.stringify(books));
+            mCachedBooks = books;
+            mCachedMtime = mBooksFile.lastModified();
+            mCachedSize = mBooksFile.length();
+            mBooksDirty = false;
+            mLastBooksWriteAt = System.currentTimeMillis();
         } catch (IOException e) {
             throw new IllegalStateException("书架写入失败", e);
         }
     }
 
-    public List<Book> getBooks() {
+    public synchronized List<Book> getBooks() {
         List<Book> out = new ArrayList<>();
         for (Map<String, Object> map : readBooks()) {
             out.add(Book.fromMap(map));
@@ -345,7 +379,7 @@ public class BookService {
      * 置顶的排最前（新置顶的更靠前），其余按「最近活动时间」排：取读过时间与导入时间里更晚的那个，
      * 这样刚导入还没读的书（lastReadAt 为 0）也能排到最前；相同时再按导入时间倒序。
      */
-    public List<Book> sortByRecent() {
+    public synchronized List<Book> sortByRecent() {
         List<Book> books = getBooks();
         books.sort((a, b) -> {
             if (a.mIsPinned != b.mIsPinned) {
@@ -375,7 +409,7 @@ public class BookService {
         updateBook(bookId, patch);
     }
 
-    public Book getBook(String id) {
+    public synchronized Book getBook(String id) {
         for (Book book : getBooks()) {
             if (book.mId.equals(id)) {
                 return book;
@@ -384,7 +418,7 @@ public class BookService {
         return null;
     }
 
-    public Book addBook(Book book) {
+    public synchronized Book addBook(Book book) {
         if (book.mId == null || book.mId.isEmpty()) {
             book.mId = newId();
         }
@@ -406,7 +440,7 @@ public class BookService {
         return "bk_" + System.currentTimeMillis() + "_" + (int) (Math.random() * 10000);
     }
 
-    public void updateBook(String id, Map<String, Object> patch) {
+    public synchronized void updateBook(String id, Map<String, Object> patch) {
         List<Map<String, Object>> books = readBooks();
         for (Map<String, Object> map : books) {
             if (id.equals(Json.str(map.get("id")))) {
@@ -417,7 +451,7 @@ public class BookService {
         writeBooks(books);
     }
 
-    public void removeBook(String id) {
+    public synchronized void removeBook(String id) {
         List<Map<String, Object>> books = readBooks();
         List<Map<String, Object>> next = new ArrayList<>();
         for (Map<String, Object> map : books) {
@@ -480,18 +514,116 @@ public class BookService {
         }
     }
 
-    public void saveProgress(String bookId, Progress progress) {
+    public synchronized void saveProgress(String bookId, Progress progress) {
         try {
             FileIo.ensureDir(mRoot);
             FileIo.writeText(new File(mRoot, "progress_" + bookId + ".json"),
                     Json.stringify(progress.toMap()));
-            Map<String, Object> patch = new LinkedHashMap<>();
-            patch.put("lastReadAt", System.currentTimeMillis());
-            patch.put("progressText", String.format(Locale.ROOT, "%.1f%%", progress.mPercent));
-            updateBook(bookId, patch);
         } catch (IOException e) {
             throw new IllegalStateException("进度写入失败", e);
         }
+        long now = System.currentTimeMillis();
+        String text = String.format(Locale.ROOT, "%.1f%%", progress.mPercent);
+        List<Map<String, Object>> books = readBooks();
+        boolean found = false;
+        for (Map<String, Object> map : books) {
+            if (bookId.equals(Json.str(map.get("id")))) {
+                map.put("lastReadAt", now);
+                map.put("progressText", text);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return;
+        }
+        mBooksDirty = true;
+        // 翻页很快，不必每页都整表重写 books.json：1 秒内只落一次盘，
+        // 内存里的 lastReadAt / progressText 已经是最新的，书架排序和文案照常生效
+        if (now - mLastBooksWriteAt >= PROGRESS_WRITE_INTERVAL_MS) {
+            writeBooks(books);
+        }
+    }
+
+    /** 把节流期间攒下的书目改动落盘；阅读页 onPause 等离开时机调用 */
+    public synchronized void flushBooks() {
+        if (!mBooksDirty || mCachedBooks == null) {
+            return;
+        }
+        writeBooks(mCachedBooks);
+    }
+
+    /** 分类名最长字数 */
+    public static final int MAX_CATEGORY_LEN = 20;
+
+    /** 分类名归一化：全角空格转半角、去首尾空白、截到最长字数 */
+    public static String normalizeCategory(String category) {
+        if (category == null) {
+            return "";
+        }
+        String value = category.replace('\u3000', ' ').trim();
+        if (value.length() > MAX_CATEGORY_LEN) {
+            value = value.substring(0, MAX_CATEGORY_LEN).trim();
+        }
+        return value;
+    }
+
+    /** 给书设置分类；空串表示清掉分类（回到未分类） */
+    public synchronized void setCategory(String bookId, String category) {
+        Map<String, Object> patch = new LinkedHashMap<>();
+        patch.put("category", normalizeCategory(category));
+        updateBook(bookId, patch);
+    }
+
+    /** 书架上出现过的全部分类（不含未分类），按名字排序 */
+    public synchronized List<String> getCategories() {
+        return categoriesOf(getBooks());
+    }
+
+    /** 从书目列表里取出全部分类名（去重、排序），不碰磁盘 */
+    public static List<String> categoriesOf(List<Book> books) {
+        List<String> out = new ArrayList<>();
+        if (books == null) {
+            return out;
+        }
+        for (Book book : books) {
+            String category = normalizeCategory(book.mCategory);
+            if (!category.isEmpty() && !out.contains(category)) {
+                out.add(category);
+            }
+        }
+        final Collator collator = Collator.getInstance(Locale.CHINA);
+        out.sort(collator::compare);
+        return out;
+    }
+
+    /**
+     * 按分类 + 关键词筛选书架（纯内存过滤，不碰磁盘）。
+     * category 为 null 表示全部分类，空串表示只看未分类，其余按分类名精确匹配；
+     * keyword 按书名不区分大小写包含匹配，空串不过滤。
+     */
+    public static List<Book> filterBooks(List<Book> books, String category, String keyword) {
+        String key = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        List<Book> out = new ArrayList<>();
+        if (books == null) {
+            return out;
+        }
+        for (Book book : books) {
+            if (category != null) {
+                String bookCategory = normalizeCategory(book.mCategory);
+                if (!bookCategory.equals(category)) {
+                    continue;
+                }
+            }
+            if (!key.isEmpty()) {
+                String title = book.mTitle == null ? "" : book.mTitle.toLowerCase(Locale.ROOT);
+                if (!title.contains(key)) {
+                    continue;
+                }
+            }
+            out.add(book);
+        }
+        return out;
     }
 
     /** 保存正文到 app 私有目录，返回路径 */
@@ -641,11 +773,15 @@ public class BookService {
         return ext.isEmpty() ? "" : ext.toUpperCase(Locale.ROOT);
     }
 
-    /** 书架卡片副标题：章数 · 进度 · 格式 */
+    /** 书架卡片副标题：章数 · 进度 · 格式 · 分类（没分类时不带分类） */
     public static String shelfMeta(Book book) {
         String meta = book.mChapterCount + " 章 · " + book.mProgressText;
         String format = formatOf(book.mFileName);
-        return format.isEmpty() ? meta : meta + " · " + format;
+        if (!format.isEmpty()) {
+            meta = meta + " · " + format;
+        }
+        String category = normalizeCategory(book.mCategory);
+        return category.isEmpty() ? meta : meta + " · " + category;
     }
 
     /**

@@ -27,6 +27,10 @@ public final class PillButton {
     private static final float DISABLED_ALPHA = 0.45f;
     /** 文字字号 */
     private static final int TEXT_SP = 12;
+    /** 顶栏小胶囊左右内边距 */
+    private static final int COMPACT_PAD_H_DP = 10;
+    /** 顶栏小胶囊上下内边距：只留一点点，整颗按钮不超过标题四个字的高度 */
+    private static final int COMPACT_PAD_V_DP = 2;
 
     private PillButton() {
     }
@@ -51,16 +55,49 @@ public final class PillButton {
      */
     public static void style(Button btn, Theme.Palette palette, boolean isSolid, boolean isEnabled,
                              int minHeightDp) {
+        style(btn, palette, isSolid, isEnabled, minHeightDp, PAD_H_DP, PAD_V_DP, TEXT_SP);
+    }
+
+    /**
+     * 顶栏小胶囊：比普通胶囊更扁，高度贴着「嘟嘟阅读」四个字的字高（约 19dp），
+     * 放在标题右边不把顶栏撑高。
+     *
+     * @param btn       目标按钮
+     * @param palette   当前主题配色
+     * @param isSolid   是否实心（主操作）
+     * @param isEnabled 是否可用
+     */
+    public static void styleCompact(Button btn, Theme.Palette palette, boolean isSolid,
+                                    boolean isEnabled) {
+        style(btn, palette, isSolid, isEnabled, 0, COMPACT_PAD_H_DP, COMPACT_PAD_V_DP, TEXT_SP);
+    }
+
+    /**
+     * 顶栏小胶囊，可单独指定上下内边距：「导入书籍」比「关于」稍大一点，
+     * 但仍不超过标题四个字的高度。
+     *
+     * @param padVDp 上下内边距（dp）
+     */
+    public static void styleCompact(Button btn, Theme.Palette palette, boolean isSolid,
+                                    boolean isEnabled, int padVDp) {
+        style(btn, palette, isSolid, isEnabled, 0, COMPACT_PAD_H_DP, padVDp, TEXT_SP);
+    }
+
+    /**
+     * 按主题配色刷胶囊按钮，内边距、字号、最小高度可调。
+     */
+    public static void style(Button btn, Theme.Palette palette, boolean isSolid, boolean isEnabled,
+                             int minHeightDp, int padHDp, int padVDp, int textSp) {
         if (btn == null || palette == null) {
             return;
         }
         float density = btn.getResources().getDisplayMetrics().density;
         int radius = Math.round(RADIUS_DP * density);
-        int padH = Math.round(PAD_H_DP * density);
-        int padV = Math.round(PAD_V_DP * density);
+        int padH = Math.round(padHDp * density);
+        int padV = Math.round(padVDp * density);
         int fill = isSolid ? palette.mFg : Theme.mix(palette.mFg, palette.mBg, 0.05f);
         int textColor = isSolid ? palette.mBg : palette.mFg;
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_SP);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
         btn.setTextColor(textColor);
         btn.setAllCaps(false);
         if (btn instanceof MaterialButton) {
