@@ -2,9 +2,22 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.9.0 正式版，2027-01-01）
+## 当前状态（v1.9.1 正式版，2027-01-01）
 
-`bash tools/check.sh` 全绿（10 套 / 2816 条断言，失败 0）。v1.9.0 给书架补三样：**书可分类**（长按 → 分类…，顶栏下多一排分类筛选条）、**书名搜索框**（内存过滤不读盘）、**书目缓存 + 进度落盘节流**（书多时翻页不再每页重写 books.json）；**「导入书籍」挪到顶栏「关于」前面**并压到标题字高以内（Leaf3 实测 36px ≤ 标题 37px）。另在 Leaf3 上把 `/sdcard/Documents`、`/sdcard/Download`（含 `Lib`、`Books`、`WeChatDrop`）里能选中的 47 本逐本导入实测：**44 PASS + 3 本超大书 OOM 被兜住**。
+`bash tools/check.sh` 全绿（10 套 / 2816 条 + PdfCheck 24 条，失败 0）。v1.9.1 加入**真正的 PDF 阅读**（重点是扫描版 / 纯图片 PDF）：自带 PDF 容器解析 + CCITT G4 传真解码，把《印度对华战争》（11 MB、559 页、每页一张 832×1192 / 736×1142 的 1-bit 传真图，无字体无文字）整本正确显示；新 `PdfReaderActivity` 整页位图 + 翻页 / 跳页 / 双指缩放 / 进度保存，书架副标题显示 `N 页 · 进度 · PDF`。
+
+### v1.9.1 变更（2027-01-01）
+
+- **PDF 容器解析**（`service/PdfDoc.java`，新增 ~1100 行）：`%PDF-` 识别、xref 沿 `/Prev` 链加载（表格式 + 流式）、页树遍历（`/Pages` 递归 `/Kids`）、`/MediaBox`、`/Rotate`、按内容流 `/Name Do` 顺序取图（退化用 `/Resources/XObject` 顺序）、流解码（Flate / CCITT / DCT / RunLength、PNG predictor 10~15）
+- **CCITT G4 传真解码**（`service/CcittFax.java`，新增 ~430 行）：ITU-T T.6 二维模式码表（V0/VR1-3/VL1-3/H/P）、PASS 模式取 b1 之后下一个变色点、参考行变色点先合并相邻/重叠黑段再取端点、输出 1bpp 打包位图（高位在前，1=墨）；G3 一维兜底
+  - 与 PyMuPDF 原始位图（`pymupdf.Pixmap(doc, xref)`）逐像素比对：第 0/2/100/300/558 页全部 **0 差异**；每页解码 3~9ms
+- **PDF 阅读页**（`ui/PdfReaderActivity.java` + `ui/PdfPageView.java` + `res/layout/activity_pdf_reader.xml`，新增）：整页位图按屏幕等比缩放居中；顶栏「书名 + 共 N 页 + 上一页 / 下一页 / 跳页」（3 秒自动收起，点中间呼出）；底栏 `页码/总页数 · 百分比` + 时间 + 电量；点左/右 1/3 翻页；双指缩放最大 4 倍、放大后单指拖动、双击复位；单线程解码、快速翻页丢弃过期页
+- **导入与书架**：`ShelfActivity.importPdf` 探页数后把原文件流式拷进 `files/<id>.pdf`（不整本进内存）；同名同体积的旧乱码条目原地覆盖并删旧 `<id>.txt` 与 `chapters_<id>.json`；`Book.mPageCount` 新字段；`BookService.isPdfBook` / `pdfFileOf` / `savePdf` / `hasPdf` / `removeBook` 清理；`shelfMeta` 对 PDF 显示 `N 页 · 进度 · PDF`；文件选择器 MIME 加 `application/pdf`；`openBook` 按 `isPdfBook` 分派到 `PdfReaderActivity`
+- **进度**：复用 `BookService.Progress`（`mChapterIndex` 存页号、`mPercent` 存百分比），翻页即存，`onPause` 再 `flushBooks`；重开回到上次那页
+- **自检**：`tools/make-pdf.js` 生成 `build/samples/sample-scan.pdf`（3 页 200×280 CCITT G4）；`tools/PdfCheck.java` 24 条断言（页数 / 页对象 / 图像参数 K=-1 / Columns 200 / Rows 280 / ImageMask / 解码字节数 / 黑白边与横杠 / 黑块逐页变化 / 三页互不相同 / MediaBox / G3 不崩 / isPdf 正反例）；`tools/check.sh` 接入，10 套 2816 条 + PdfCheck 24 条全绿
+- **HONOR 300 Pro 真机（`AB8DUT4B20000347`，Android 17 / SDK 37）**：v1.9.1 `adb install -r` Success（`versionCode=21 versionName=1.9.1`）；重导 `/sdcard/Documents/印度对华战争.pdf` → 书架 `印度对华战争 · 559 页 · 0.7% · PDF`；第 1 页「目录」、第 4 页（内文 2）、第 16 页（内文 14）、第 300 页（内文 298）逐页核对清晰正确；点右 1/3 翻页、跳页输入 300 → `300/559 · 53.7%`、返回重开恢复到第 300 页、快速连翻 12 页无错页无崩溃
+- **未在真机自动验证**：双指捏合缩放（`adb shell` 无权限写 `/dev/input/event6`，`sendevent` 报 Permission denied，只能手测）；Leaf3 未装
+- **版本**：`versionCode 21` / `versionName 1.9.1`，release 包 41 MB 左右
 
 ### v1.9.0 变更（2027-01-01）
 

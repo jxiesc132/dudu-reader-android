@@ -63,4 +63,15 @@
     <string name="update_permission_title">需要允许安装未知应用</string>
     <string name="update_permission_body">系统要允许「嘟嘟阅读」安装未知应用，才能装上更新。去设置里打开这一项，返回后会自动继续安装。</string>
     <string name="update_go_settings">去设置</string>
+    <string name="pdf_loading">正在打开 PDF…</string>
+    <string name="pdf_info">共 %1$d 页</string>
+    <string name="pdf_page_label">%1$d/%2$d · %3$.1f%%</string>
+    <string name="pdf_prev">上一页</string>
+    <string name="pdf_next">下一页</string>
+    <string name="pdf_jump">跳页</string>
+    <string name="pdf_jump_hint">页码（1–%1$d）</string>
+    <string name="pdf_jump_invalid">请输入 1 到 %1$d 之间的页码</string>
+    <string name="pdf_open_failed">这本 PDF 打不开：%1$s</string>
+    <string name="pdf_no_page">这一页没有可显示的图像</string>
+    <string name="pdf_reimport">PDF 文件丢了，请重新导入这本书</string>
 </resources>

@@ -26,6 +26,9 @@ node tools/diff-mobi.js
 echo "== 5c. 生成 JS 翻页几何期望 =="
 node tools/diff-flip.js
 
+echo "== 5d. 生成 PDF 扫描样本 =="
+node tools/make-pdf.js >/dev/null
+
 echo "== 6. 编译纯 Java 核心层 =="
 rm -rf build/classes && mkdir -p build/classes
 javac -encoding UTF-8 -d build/classes \
@@ -48,6 +51,8 @@ javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/service/ChapterFilter.java \
   app/src/main/java/com/dudu/reader/service/ChapterRemap.java \
   app/src/main/java/com/dudu/reader/service/ChapterResolver.java \
+  app/src/main/java/com/dudu/reader/service/PdfDoc.java \
+  app/src/main/java/com/dudu/reader/service/CcittFax.java \
   app/src/main/java/com/dudu/reader/service/LayoutEngine.java \
   app/src/main/java/com/dudu/reader/service/MobiBytes.java \
   app/src/main/java/com/dudu/reader/service/MobiDecompress.java \
@@ -84,7 +89,7 @@ javac -encoding UTF-8 -cp build/classes -d build/classes \
   tools/DiffCheck.java tools/LayoutCheck.java tools/RenderCheck.java \
   tools/ServiceCheck.java tools/LibraryCheck.java tools/ParseCheck.java \
   tools/MobiCheck.java tools/TtsCheck.java tools/TtsControllerCheck.java \
-  tools/FlipCheck.java
+  tools/FlipCheck.java tools/PdfCheck.java
 java -Dfile.encoding=UTF-8 -cp build/classes DiffCheck app/src/main/assets build/js-expect.tsv
 java -Dfile.encoding=UTF-8 -cp build/classes LayoutCheck build/js-layout.tsv build/js-title.tsv
 java -Dfile.encoding=UTF-8 -cp build/classes RenderCheck app/src/main/assets
@@ -95,6 +100,7 @@ java -Dfile.encoding=UTF-8 -cp build/classes MobiCheck build/samples build/js-mo
 java -Dfile.encoding=UTF-8 -cp build/classes TtsCheck app/src/main/assets/pinyin
 java -Dfile.encoding=UTF-8 -cp build/classes TtsControllerCheck
 java -Dfile.encoding=UTF-8 -cp build/classes FlipCheck build/js-flip.tsv
+java -Dfile.encoding=UTF-8 -cp build/classes PdfCheck build/samples
 
 # 真实书籍差分：需要外部测试书目录，不在仓库里，所以不放进默认流程。
 # 手动跑：

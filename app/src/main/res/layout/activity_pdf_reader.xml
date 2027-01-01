@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/pdfRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F6F0E2">
+
+    <!-- 页面位图：整页一张图，按屏幕等比缩放居中，双击/双指可放大 -->
+    <com.dudu.reader.ui.PdfPageView
+        android:id="@+id/pdfPage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- 加载提示 -->
+    <TextView
+        android:id="@+id/pdfLoading"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:textSize="15sp"
+        android:textColor="#8A8578"
+        android:text="@string/pdf_loading" />
+
+    <!-- 顶部工具条：默认隐藏，点屏幕中部滑出 -->
+    <LinearLayout
+        android:id="@+id/pdfTopBar"
+        android:orientation="horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:padding="4dp"
+        android:background="#EFE8D8"
+        android:elevation="6dp"
+        android:visibility="gone"
+        android:gravity="center_vertical">
+
+        <LinearLayout
+            android:id="@+id/pdfTitleBlock"
+            android:orientation="vertical"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:id="@+id/pdfBookLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="11sp"
+                android:textColor="#8A8578"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/pdfInfoLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="13sp"
+                android:textColor="#8A8578"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:paddingTop="2dp"
+                android:paddingBottom="2dp" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/pdfPrevBtn"
+            android:text="@string/pdf_prev"
+            android:textSize="12sp"
+            android:minWidth="0dp"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:layout_marginStart="4dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <Button
+            android:id="@+id/pdfNextBtn"
+            android:text="@string/pdf_next"
+            android:textSize="12sp"
+            android:minWidth="0dp"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:layout_marginStart="4dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <Button
+            android:id="@+id/pdfJumpBtn"
+            android:text="@string/pdf_jump"
+            android:textSize="12sp"
+            android:minWidth="0dp"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:layout_marginStart="4dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
+
+    <!-- 底部信息行：左时间、中页码、右电量 -->
+    <LinearLayout
+        android:id="@+id/pdfBottomBar"
+        android:orientation="horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="28dp"
+        android:layout_gravity="bottom"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp"
+        android:background="@android:color/transparent"
+        android:gravity="center_vertical"
+        android:clickable="true">
+
+        <TextView
+            android:id="@+id/pdfTimeLabel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="start|center_vertical"
+            android:paddingLeft="20dp"
+            android:singleLine="true"
+            android:textSize="12sp"
+            android:textColor="#8A8578" />
+
+        <TextView
+            android:id="@+id/pdfPageLabel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:singleLine="true"
+            android:textSize="12sp"
+            android:textColor="#8A8578" />
+
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:paddingRight="20dp">
+
+            <com.dudu.reader.ui.BatteryView
+                android:id="@+id/pdfBatteryLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end|center_vertical" />
+        </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

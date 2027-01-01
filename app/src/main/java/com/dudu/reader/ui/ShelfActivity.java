@@ -39,6 +39,7 @@ import com.dudu.reader.service.BookService;
 import com.dudu.reader.service.Chapter;
 import com.dudu.reader.service.ChapterBuilder;
 import com.dudu.reader.service.ChapterResolver;
+import com.dudu.reader.service.PdfDoc;
 import com.dudu.reader.service.TextDecoder;
 
 import java.io.File;
@@ -128,7 +129,7 @@ public class ShelfActivity extends AppCompatActivity {
         mAdapter = new BookAdapter();
         list.setAdapter(mAdapter);
         mImportBtn.setOnClickListener(v -> mOpenFile.launch(new String[]{
-                "text/plain", "application/epub+zip",
+                "text/plain", "application/epub+zip", "application/pdf",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "application/x-mobipocket-ebook", "application/vnd.amazon.ebook", "*/*"}));
         mAboutBtn.setOnClickListener(v -> showAboutDialog());
@@ -172,8 +173,14 @@ public class ShelfActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
-    /** 打开一本书的阅读页 */
+    /** 打开一本书的阅读页：PDF 走 PDF 阅读页，其余走文本阅读页 */
     private void openBook(BookService.Book book) {
+        if (BookService.isPdfBook(book)) {
+            Intent intent = new Intent(ShelfActivity.this, PdfReaderActivity.class);
+            intent.putExtra("bookId", book.mId);
+            startActivity(intent);
+            return;
+        }
         Intent intent = new Intent(ShelfActivity.this, ReaderActivity.class);
         intent.putExtra("bookId", book.mId);
         startActivity(intent);
@@ -407,6 +414,12 @@ public class ShelfActivity extends AppCompatActivity {
             String name = getDisplayName(uri);
             temp = copyToTemp(uri);
             String title = stripExtension(name);
+            if ("pdf".equals(BookParser.extOf(name))) {
+                // PDF 不进文本解析：只探一次页数，原文件按 id 存进私有目录，阅读页按页解码
+                BookService.Book book = importPdf(name, title, temp);
+                runOnUiThread(() -> onImported(book));
+                return;
+            }
             Imported imported = parseFile(name, temp);
             BookService.Book book = saveImported(name, title, temp.length(), imported);
             runOnUiThread(() -> onImported(book));
@@ -429,6 +442,60 @@ public class ShelfActivity extends AppCompatActivity {
             if (temp != null && !temp.delete()) {
                 temp.deleteOnExit();
             }
+        }
+    }
+
+    /**
+     * 导入 PDF：探一次页数（不整本解码，只看页树），原文件按 id 存到私有目录。
+     * 老的「假导入」条目（以前 PDF 被当文本解成乱码）按同名+同体积查到后原地覆盖：
+     * 清掉旧的正文字符数、章节表，改成 PDF 的字段。
+     */
+    private BookService.Book importPdf(String name, String title, File temp) throws IOException {
+        int pageCount;
+        PdfDoc doc = null;
+        try {
+            doc = PdfDoc.open(temp);
+            pageCount = doc.pageCount();
+            if (pageCount <= 0) {
+                throw new IllegalStateException("这本 PDF 里没找到页面，可能不是标准文件");
+            }
+        } catch (PdfDoc.PdfException e) {
+            throw new IllegalStateException("PDF 解析失败：" + e.getMessage());
+        } finally {
+            if (doc != null) {
+                doc.close();
+            }
+        }
+        synchronized (mBookLock) {
+            long size = temp.length();
+            BookService.Book dup = mBookService.findDuplicate(name, size);
+            BookService.Book book = dup != null ? dup : new BookService.Book();
+            if (book.mId == null || book.mId.isEmpty()) {
+                book.mId = BookService.newId();
+            }
+            book.mTitle = title;
+            book.mFileName = name;
+            book.mFileSize = size;
+            book.mTotalChars = 0;
+            book.mChapterCount = 0;
+            book.mPageCount = pageCount;
+            book.mTextPath = "";
+            mBookService.savePdf(book.mId, temp);
+            // 旧乱码条目的正文与章节表清掉，免得残留占地方
+            File oldText = new File(mBookService.filesDir(), book.mId + ".txt");
+            if (oldText.exists() && !oldText.delete()) {
+                oldText.deleteOnExit();
+            }
+            File oldChapters = new File(mBookService.rootDir(), "chapters_" + book.mId + ".json");
+            if (oldChapters.exists() && !oldChapters.delete()) {
+                oldChapters.deleteOnExit();
+            }
+            if (dup != null) {
+                mBookService.updateBook(book.mId, book.toMap());
+            } else {
+                mBookService.addBook(book);
+            }
+            return book;
         }
     }
 
