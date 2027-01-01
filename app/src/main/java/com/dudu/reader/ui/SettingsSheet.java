@@ -641,16 +641,13 @@ public class SettingsSheet {
     }
 
     private void styleChip(TextView chip, boolean isSelected) {
+        // v1.9.6 起所有按钮统一「浅底深字」：选中态只把底色微加深、描边换强调色并加粗，
+        // 不再用深底浅字（与顶栏胶囊按钮同一风格）
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(CHIP_RADIUS_DP));
-        if (isSelected) {
-            bg.setColor(mPalette.mFg);
-            chip.setTextColor(mPalette.mBg);
-        } else {
-            bg.setColor(Theme.mix(mPalette.mFg, mPalette.mBg, 0.05f));
-            bg.setStroke(dp(1), mPalette.mBorder);
-            chip.setTextColor(mPalette.mFg);
-        }
+        bg.setColor(Theme.mix(mPalette.mFg, mPalette.mBg, isSelected ? 0.10f : 0.05f));
+        bg.setStroke(dp(isSelected ? 2 : 1), isSelected ? mPalette.mRuby : mPalette.mBorder);
+        chip.setTextColor(mPalette.mFg);
         chip.setBackground(bg);
     }
 

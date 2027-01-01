@@ -39,14 +39,14 @@
         android:layout_marginTop="12dp"
         android:gravity="end">
 
-        <Button
+        <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/recordCancelBtn"
             android:text="取消"
             android:textSize="13sp"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content" />
 
-        <Button
+        <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/recordBtn"
             android:text="@string/voice_record"
             android:textSize="13sp"

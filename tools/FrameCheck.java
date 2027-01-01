@@ -1,4 +1,5 @@
 import com.dudu.reader.service.PdfContentFrame;
+import com.dudu.reader.ui.FlowBarMath;
 import com.dudu.reader.ui.PdfViewGeometry;
 
 /**
@@ -34,6 +35,7 @@ public class FrameCheck {
         boxOfArgb();
         frameMath();
         geometry();
+        topBarLayout();
         System.out.println("FrameCheck: pass=" + pass + " fail=" + fail);
         if (fail > 0) {
             System.exit(1);
@@ -322,5 +324,28 @@ public class FrameCheck {
         near("切回去留白 中心 = 框中心 U", g6.centerU(), (0.06f + 0.93f) / 2f, 1e-6f);
         near("切回去留白 中心 = 框中心 V", g6.centerV(), (0.08f + 0.92f) / 2f, 1e-6f);
         near("切回去留白 baseScale 还原", g6.baseScale(vw, vh, bw, bh), cropBase, 1e-6f);
+    }
+
+    // ---------------------------------------------------------------- PDF 顶栏单行 / 折行
+
+    static void topBarLayout() {
+        // Leaf3：1264px 宽、density 300/160=1.875 → 约 674dp；4 个胶囊按钮（12sp 字 + 10dp 左右内边距 + 6dp 间距）
+        int leafAvail = 674 - 8 - 16;
+        // 4 个按钮自然宽约 4×46 + 3×6 = 202dp，剩 448dp 给标题 → 单行
+        int rowW = 4 * 46 + 3 * 6;
+        ok("Leaf3 顶栏单行", FlowBarMath.singleRow(leafAvail, rowW, FlowBarMath.MIN_TITLE_DP));
+        ok("Leaf3 标题块宽 = 可用 - 按钮排", FlowBarMath.singleTitleWidth(leafAvail, rowW) == leafAvail - rowW);
+        // 360dp 宽手机：可用 336dp，剩 134dp 给标题 → 还能单行
+        ok("360dp 手机单行", FlowBarMath.singleRow(336, rowW, FlowBarMath.MIN_TITLE_DP));
+        // 320dp 小手机：可用 296dp，剩 94dp < 96 → 折行
+        ok("320dp 小手机折行", !FlowBarMath.singleRow(296, rowW, FlowBarMath.MIN_TITLE_DP));
+        // 刚好等于最小标题宽：算单行
+        ok("刚好 96dp 标题宽算单行", FlowBarMath.singleRow(96 + rowW, rowW, FlowBarMath.MIN_TITLE_DP));
+        ok("差 1dp 折行", !FlowBarMath.singleRow(95 + rowW, rowW, FlowBarMath.MIN_TITLE_DP));
+        ok("标题宽不会为负", FlowBarMath.singleTitleWidth(100, 500) == 0);
+        // 按钮排变宽到 250dp（大字号 / 文案变长）时：320dp、360dp 都折行，400dp 手机才单行
+        ok("大按钮 320dp 折行", !FlowBarMath.singleRow(296, 250, FlowBarMath.MIN_TITLE_DP));
+        ok("大按钮 360dp 折行", !FlowBarMath.singleRow(336, 250, FlowBarMath.MIN_TITLE_DP));
+        ok("大按钮 400dp 单行", FlowBarMath.singleRow(376, 250, FlowBarMath.MIN_TITLE_DP));
     }
 }

@@ -1774,7 +1774,7 @@ public class ReaderActivity extends AppCompatActivity {
         styleTopBarButtons();
     }
 
-    /** 按当前主题刷顶栏三个胶囊按钮：有书签 / 正在朗读用实心，其余描边 */
+    /** 按当前主题刷顶栏三个胶囊按钮：有书签 / 正在朗读用强调描边，其余普通描边（都是浅底深字） */
     private void styleTopBarButtons() {
         Theme.Palette palette = mSettings.palette();
         PillButton.style(mBookmarkBtn, palette, mBookmark != null && hasBookmarkAtPage(), true);

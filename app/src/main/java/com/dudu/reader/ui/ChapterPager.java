@@ -147,7 +147,7 @@ public class ChapterPager {
         }
     }
 
-    /** 按当前主题给三个按钮套胶囊样式：上一页 / 下一页描边，跳转实心 */
+    /** 按当前主题给三个按钮套胶囊样式：上一页 / 下一页普通描边，跳转强调描边（v1.9.6 起全部浅底深字） */
     private void styleButtons() {
         Theme.Palette palette = mActivity.palette();
         PillButton.style(mPrevBtn, palette, false, mPrevBtn.isEnabled());

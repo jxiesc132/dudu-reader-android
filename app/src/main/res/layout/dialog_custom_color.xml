@@ -67,14 +67,14 @@
                 android:maxLength="9"
                 android:textSize="14sp" />
 
-            <Button
+            <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/applyHex"
                 android:text="按色值设背景"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </LinearLayout>
 
-        <Button
+        <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/resetColor"
             android:text="恢复预设配色"
             android:layout_width="match_parent"

@@ -2,9 +2,31 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.9.5 正式版，2027-01-01）
+## 当前状态（v1.9.6 正式版，2027-01-01）
 
-`bash tools/check.sh` 全绿（10 套 / 2816 条 + PdfCheck 24 条 + FrameCheck 99 条，失败 0）。v1.9.5 把 PDF 阅读页顶栏改成两行、4 个按钮放大到 44dp 高 / 16sp 字并离屏幕右边缘 16dp（Leaf3 边缘触摸不灵，旧版「版式」按不到）；整页模式支持双指自由缩小到 0.4 倍、放大到 4 倍，缩小后翻页保持比例位置；其余同 v1.9.4。
+`bash tools/check.sh` 全绿（10 套 / 2816 条 + PdfCheck 24 条 + FrameCheck 109 条，失败 0）。v1.9.6 把所有按钮统一成截图里的「浅底 + 描边 + 深色字」胶囊（`PillButton` 的强调态只换强调色描边、不再深底浅字），并把 PDF 阅读页顶栏改回单行：4 个按钮比截图高 20%（Leaf3 上 34px）、窄屏放不下时由 `FlowBarLayout` 自动折成两行；其余同 v1.9.5。
+
+### v1.9.6 变更（2027-01-01）
+
+- **起因**：用户「按钮风格就按此图（检查一下，所有按钮都按此风格，浅色底，深色字），按钮高度在此基础上增加20%，leaf3能触发即可（主界面的“关于”按钮能触发，也许跟这个按钮一样高或再加10个像素就可以触发），不要另起一行，除非空间不够。」
+- **`ui/PillButton.java`**：新增 `ACCENT_STROKE_DP = 2`；`style(...)` 里 `fill = Theme.mix(palette.mFg, palette.mBg, isSolid ? 0.10f : 0.05f)`、`textColor = palette.mFg`（永远深色字）、`strokeDp = isSolid ? 2 : 1`、`strokeColor = isSolid ? palette.mRuby : palette.mBorder`；非 MaterialButton 分支无条件 `setStroke`（原来描边只有非实心才有）。`isSolid` 语义变为「强调（主操作）」——只换强调色描边，不再用深底浅字。调用点一处没动，书架 / 阅读页顶栏 / 目录 / 书签 / 生字本 / 设置 / 对话框的按钮和 chip 一起变
+- **`ui/SettingsSheet.java`**：`styleChip` 选中态改为 `mix(fg, bg, 0.10)` 底 + `mRuby` 2dp 描边、未选中 `mix 0.05` + `mBorder` 1dp，文字一律 `mPalette.mFg`
+- **新增 `ui/FlowBarMath.java`**（纯 Java，可进自检）：`MIN_TITLE_DP = 96`、`singleRow(available, rowWidth, minTitleWidth)`（`available - rowWidth >= minTitleWidth`）、`singleTitleWidth(available, rowWidth)`（`max(0, available - rowWidth)`）
+- **新增 `ui/FlowBarLayout.java`**（`LinearLayout` 子类，`onMeasure` 里决定单行 / 折行）：第 0 个子 View 是标题块、第 1 个是按钮排。`naturalRowWidth` 逐个子 View 按 AT_MOST + UNSPECIFIED 量自然宽再加左右 margin；`FlowBarMath.singleRow(available, rowWidth, dp(MIN_TITLE_DP))` 为真 → HORIZONTAL、标题 `0dp + weight 1`、按钮排 `WRAP_CONTENT`、按钮 `WRAP_CONTENT`；否则 VERTICAL、标题 `MATCH_PARENT`、按钮排 `MATCH_PARENT`、每个按钮 `0dp + weight 1`、按钮排 topMargin 6dp。只改 LayoutParams 字段、不调 `setLayoutParams`（避免量布局时反复 requestLayout）
+- **`res/layout/activity_pdf_reader.xml`**：根布局 `LinearLayout` → `com.dudu.reader.ui.FlowBarLayout`（`orientation="horizontal"`、`gravity="center_vertical"`、`paddingLeft 8dp / paddingRight 16dp / paddingTop / paddingBottom 6dp`、`background #EFE8D8`、`elevation 6dp`）；`pdfTitleBlock` `layout_width=0dp layout_weight=1`（`pdfBookLabel` 12sp、`pdfInfoLabel` 14sp）；`pdfButtonRow` `WRAP_CONTENT`；4 个 `AppCompatButton` `textSize 12sp`、`minWidth / minHeight 0`、`paddingLeft / Right 8dp`、`layout_width / height WRAP_CONTENT`，前 3 个 `layout_marginEnd 6dp`
+- **`ui/PdfReaderActivity.java`**：`styleButton` → `PillButton.style(button, palette, false, true, 18, 10, 2, 12)`（18dp ≈ 截图 28px × 1.2 = 34px，12sp 字、padH 10dp、padV 2dp）；`showJumpDialog()` 末尾补 `UiStyle.styleDialog(dialog, palette)`
+- **布局 `<Button>` → `androidx.appcompat.widget.AppCompatButton`**：`activity_reader.xml`(3)、`activity_shelf.xml`(3)、`activity_vocab.xml`(8)、`dialog_chapter_pager.xml`(3)、`dialog_custom_color.xml`(2)、`dialog_voice_record.xml`(2)、`item_vocab.xml`(1)。生字本「开始复习」按钮（`match_parent` 宽）在 MaterialButton 分支下整颗纯黑 (0,0,0)、文字被盖，换掉后填充 (227,221,207) + 强调描边 + 深色字正常
+- **`tools/FrameCheck.java`**：新增 `topBarLayout()` 10 条（Leaf3 `674-8-16=650` / 行宽 202 单行、标题宽 448；360dp 单行；320dp 折行；刚好 96 单行；差 1 折行；标题宽不为负；大按钮 250 → 320dp / 360dp 折行、400dp 单行），99 → **109** 条
+- **`tools/check.sh`**：编译清单加 `FlowBarMath.java`
+- **Leaf3 真机（`6D6B80DF`，Android 11，1264×1680）v1.9.6 验证**：
+  - PDF 顶栏单行：`pdfTopBar [0,0][1264,95]`、`pdfTitleBlock [15,11][829,80]`、`pdfButtonRow [829,28][1234,62]`、上一页 `[829,28][933,62]`、下一页 `[944,28][1048,62]`、跳页 `[1059,28][1141,62]`、版式 `[1152,28][1234,62]`（高 34px = 28px + 20%）；填充 (237,231,217)、文字最深 (58,50,40)
+  - 4 个按钮点测：上一页 27→26、下一页 26→27、跳页对话框（27 预填、取消 / 确定浅底、确定强调描边）、版式对话框；切「整页」副标题「共 559 页 · 整页」，切回「去留白」恢复
+  - 浅底深字全局：书架「导入书籍」填充 (227,221,207)（强调描边）、「关于」/「未分类」chip (237,231,217)、选中 chip 强调描边；阅读页顶栏「书签 ●」强调描边 + 圆点、「朗读 / 设置」普通；书签面板、目录面板（上一页 disabled 灰、下一页、跳转强调描边）、设置面板 chip 选中 / 未选中；生字本顶栏、学会 / 已学会 / 开始复习 / 显示答案 / 再练一次 / 认识了 / 退出复习全部正常
+  - 窄屏折行：`wm size 560x1280` → `pdfTopBar [0,0][560,140]`、标题 `[15,11][530,80]`、按钮排 `[15,91][530,125]` 均分 4 个（两行）；`wm size 700x1280` → 单行 `[265,28][670,62]`；已 `wm size reset`，恢复后「关于」`[1159,119][1241,151]` 可触发
+  - 测完清掉测试数据（书签取消、学会恢复、版式回「去留白」、删 `/sdcard/_t.png`、`/sdcard/_u.xml`），设备停在书架
+- **未验证**：HONOR 300 Pro（离线）未装 v1.9.6；更大字号下的折行只在单测里覆盖；Leaf3 上「导入书籍」没点开文件选择器（v1.9.5 测过流程）
+- **坑**：`MaterialButton`（布局 `<Button>`）在 `layout_width=match_parent` 时背景 tint 失效、整颗变纯黑 → 布局里一律用 `AppCompatButton`；Leaf3 顶栏 3 秒自动收起，`input tap` 后要 `sleep 0.35~0.5` 立刻 `uiautomator dump` / `screencap`，sleep 太长 dump 到的是已隐藏的顶栏
+- **版本**：`versionCode 26` / `versionName 1.9.6`，release 包 42,834,712 B，md5 `b9fb08579232ee18a5d4f8b9ac044084`，sha256 `b7a5842a2c0a8816512afdb9888d4e345cc3f3b0a265a039831374be7bc94e14`
 
 ### v1.9.5 变更（2027-01-01）
 

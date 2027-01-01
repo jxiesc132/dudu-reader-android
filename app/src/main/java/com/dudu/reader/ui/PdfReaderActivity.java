@@ -208,9 +208,10 @@ public class PdfReaderActivity extends AppCompatActivity {
         styleButton(mModeBtn, palette);
     }
 
-    /** 顶栏按钮：v1.9.5 起放大（44dp 高、16sp 字），墨水屏上手指好按 */
+    /** 顶栏按钮：与截图同风格（浅底深字胶囊，12sp），高度在截图（Leaf3 上 28px）基础上 +20% ≈ 34px（18dp），
+     *  比主界面「关于」略高一点，Leaf3 上手指能触发 */
     private void styleButton(Button button, Theme.Palette palette) {
-        PillButton.style(button, palette, false, true, 44, 10, 4, 16);
+        PillButton.style(button, palette, false, true, 18, 10, 2, 12);
     }
 
     private void setupListeners() {
@@ -593,6 +594,7 @@ public class PdfReaderActivity extends AppCompatActivity {
                     goToPage(page - 1);
                 }));
         dialog.show();
+        UiStyle.styleDialog(dialog, palette);
     }
 
     private void updateClock() {

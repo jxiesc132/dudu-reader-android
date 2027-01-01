@@ -361,7 +361,7 @@ public class ShelfActivity extends AppCompatActivity {
         }
     }
 
-    /** 重画分类筛选条：全部 / 未分类 / 各分类，当前选中的用实心胶囊 */
+    /** 重画分类筛选条：全部 / 未分类 / 各分类，当前选中的用强调描边胶囊（浅底深字） */
     private void renderCategoryRow() {
         if (mCategoryRow == null || mPalette == null) {
             return;

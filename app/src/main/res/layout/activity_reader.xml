@@ -62,7 +62,7 @@
                 android:paddingBottom="2dp" />
         </LinearLayout>
 
-        <Button
+        <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/bookmarkBtn"
             android:text="@string/bookmark"
             android:textSize="12sp"
@@ -73,7 +73,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content" />
 
-        <Button
+        <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/speakBtn"
             android:text="@string/speak"
             android:textSize="12sp"
@@ -84,7 +84,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content" />
 
-        <Button
+        <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/settingsBtn"
             android:text="@string/settings"
             android:textSize="12sp"

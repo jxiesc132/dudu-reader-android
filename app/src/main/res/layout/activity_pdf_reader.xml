@@ -22,30 +22,33 @@
         android:text="@string/pdf_loading" />
 
     <!-- 顶部工具条：默认隐藏，点屏幕中部滑出。
-         v1.9.5 起改成两行：上面书名 + 页码信息，下面一整排 4 个大按钮（各占 1/4 宽、44dp 高），
-         按钮大、离屏幕右边缘远（Leaf3 屏幕边缘触摸不灵，靠边的小按钮按不到）。 -->
-    <LinearLayout
+         v1.9.6 起回到单行：左边书名 + 页码信息，右边 4 个浅底深字胶囊按钮（比 v1.9.4 高 20%，
+         约 18dp，Leaf3 上约 34px，比主界面「关于」略高一点，手指好按）；
+         宽度不够（窄手机）时由 FlowBarLayout 自动折成两行。 -->
+    <com.dudu.reader.ui.FlowBarLayout
         android:id="@+id/pdfTopBar"
-        android:orientation="vertical"
+        android:orientation="horizontal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
         android:paddingLeft="8dp"
         android:paddingRight="16dp"
         android:paddingTop="6dp"
-        android:paddingBottom="8dp"
+        android:paddingBottom="6dp"
         android:background="#EFE8D8"
         android:elevation="6dp"
         android:clickable="true"
+        android:gravity="center_vertical"
         android:visibility="gone">
 
         <LinearLayout
             android:id="@+id/pdfTitleBlock"
             android:orientation="vertical"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:paddingLeft="4dp"
-            android:paddingRight="4dp"
+            android:paddingRight="8dp"
             android:paddingTop="2dp"
             android:paddingBottom="2dp"
             android:clickable="true"
@@ -72,67 +75,62 @@
                 android:paddingBottom="2dp" />
         </LinearLayout>
 
-        <!-- 4 个按钮均分一整行：每个约 1/4 屏宽、44dp 高，手指好按 -->
+        <!-- 4 个胶囊按钮：默认 wrap_content 挤在标题右边同一行；窄屏时由代码改成均分第二行 -->
         <LinearLayout
             android:id="@+id/pdfButtonRow"
             android:orientation="horizontal"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
             android:gravity="center_vertical">
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/pdfPrevBtn"
                 android:text="@string/pdf_prev"
-                android:textSize="16sp"
+                android:textSize="12sp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:paddingLeft="8dp"
                 android:paddingRight="8dp"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:layout_marginEnd="6dp" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/pdfNextBtn"
                 android:text="@string/pdf_next"
-                android:textSize="16sp"
+                android:textSize="12sp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:paddingLeft="8dp"
                 android:paddingRight="8dp"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:layout_marginEnd="6dp" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/pdfJumpBtn"
                 android:text="@string/pdf_jump"
-                android:textSize="16sp"
+                android:textSize="12sp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:paddingLeft="8dp"
                 android:paddingRight="8dp"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:layout_marginEnd="6dp" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/pdfModeBtn"
                 android:text="@string/pdf_mode"
-                android:textSize="16sp"
+                android:textSize="12sp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:paddingLeft="8dp"
                 android:paddingRight="8dp"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1" />
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
         </LinearLayout>
-    </LinearLayout>
+    </com.dudu.reader.ui.FlowBarLayout>
 
     <!-- 底部信息行：左时间、中页码、右电量 -->
     <LinearLayout

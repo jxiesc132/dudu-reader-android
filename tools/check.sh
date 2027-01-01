@@ -84,7 +84,8 @@ javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/tts/VoiceGuide.java \
   app/src/main/java/com/dudu/reader/tts/VoiceTrim.java \
   app/src/main/java/com/dudu/reader/ui/PageFlip.java \
-  app/src/main/java/com/dudu/reader/ui/PdfViewGeometry.java
+  app/src/main/java/com/dudu/reader/ui/PdfViewGeometry.java \
+  app/src/main/java/com/dudu/reader/ui/FlowBarMath.java
 
 echo "== 7. 编译并运行校验 =="
 javac -encoding UTF-8 -cp build/classes -d build/classes \
