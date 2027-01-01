@@ -30,7 +30,8 @@
   - 跨位图尺寸页：第 1 页（832×1192）放大 → 翻到第 2、3 页（736×1142）保持；往返：第 3 页放大拖动 → 翻到 2 → 翻回 3 保持
   - 空白页 64、章首页 65「第一章 对撞的方针」显示正常未被裁
   - 回归：`build/FrameProbe2` 对本地 22 个 PDF 跑 `probe`，**只有 `india.pdf` 返回 Box，其余 21 个（电子保单、社保、合伙企业、05712、东郭先生、1从水手到囚徒、舰船知识等）全部 null** → 非 CCITT 扫描书仍走整页适配，行为不变
-- **未验证**：HONOR 300 Pro（离线）未装 v1.9.3；Leaf3 上未实测非扫描书（如《004东郭先生》JPEG 扫描书）在 v1.9.3 下的显示回归；真机双指/双击靠 `app_process` 注入（`PinchInject` / `TapInject`，反射 `InputManager.injectInputEvent`）完成，`uiautomator runtest` 在 Leaf3 固件上缺 `android.test.RepetitiveTest` 跑不起来
+  - 非扫描书回归：Leaf3 导入《004东郭先生》（JPEG 整页扫描图，84 页）→ 第 1 页封面、第 2 页书名页整页适配显示正常（`probe` 返回 null，不裁边）；测完删除条目、删掉 push 的 `/sdcard/Documents/004东郭先生.pdf`，书架恢复原样
+- **未验证**：HONOR 300 Pro（离线）未装 v1.9.3；真机双指/双击靠 `app_process` 注入（`PinchInject` / `TapInject`，反射 `InputManager.injectInputEvent`）完成，`uiautomator runtest` 在 Leaf3 固件上缺 `android.test.RepetitiveTest` 跑不起来
 - **版本**：`versionCode 23` / `versionName 1.9.3`，release 包 42,830,616 B，md5 `e5ccbd73d5b3b1b4194cde5bcc3a6b40`，sha256 `7dece288458385c6eeef053dc361f8744dbbdba748dcf94f12fda0ff533eda13`
 
 ### v1.9.2 变更（2027-01-01）
