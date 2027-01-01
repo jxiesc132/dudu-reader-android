@@ -53,6 +53,7 @@ javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/service/ChapterResolver.java \
   app/src/main/java/com/dudu/reader/service/PdfDoc.java \
   app/src/main/java/com/dudu/reader/service/CcittFax.java \
+  app/src/main/java/com/dudu/reader/service/PdfContentFrame.java \
   app/src/main/java/com/dudu/reader/service/LayoutEngine.java \
   app/src/main/java/com/dudu/reader/service/MobiBytes.java \
   app/src/main/java/com/dudu/reader/service/MobiDecompress.java \
@@ -82,14 +83,15 @@ javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/tts/TextSplitter.java \
   app/src/main/java/com/dudu/reader/tts/VoiceGuide.java \
   app/src/main/java/com/dudu/reader/tts/VoiceTrim.java \
-  app/src/main/java/com/dudu/reader/ui/PageFlip.java
+  app/src/main/java/com/dudu/reader/ui/PageFlip.java \
+  app/src/main/java/com/dudu/reader/ui/PdfViewGeometry.java
 
 echo "== 7. 编译并运行校验 =="
 javac -encoding UTF-8 -cp build/classes -d build/classes \
   tools/DiffCheck.java tools/LayoutCheck.java tools/RenderCheck.java \
   tools/ServiceCheck.java tools/LibraryCheck.java tools/ParseCheck.java \
   tools/MobiCheck.java tools/TtsCheck.java tools/TtsControllerCheck.java \
-  tools/FlipCheck.java tools/PdfCheck.java
+  tools/FlipCheck.java tools/PdfCheck.java tools/FrameCheck.java
 java -Dfile.encoding=UTF-8 -cp build/classes DiffCheck app/src/main/assets build/js-expect.tsv
 java -Dfile.encoding=UTF-8 -cp build/classes LayoutCheck build/js-layout.tsv build/js-title.tsv
 java -Dfile.encoding=UTF-8 -cp build/classes RenderCheck app/src/main/assets
@@ -101,6 +103,7 @@ java -Dfile.encoding=UTF-8 -cp build/classes TtsCheck app/src/main/assets/pinyin
 java -Dfile.encoding=UTF-8 -cp build/classes TtsControllerCheck
 java -Dfile.encoding=UTF-8 -cp build/classes FlipCheck build/js-flip.tsv
 java -Dfile.encoding=UTF-8 -cp build/classes PdfCheck build/samples
+java -Dfile.encoding=UTF-8 -cp build/classes FrameCheck
 
 # 真实书籍差分：需要外部测试书目录，不在仓库里，所以不放进默认流程。
 # 手动跑：

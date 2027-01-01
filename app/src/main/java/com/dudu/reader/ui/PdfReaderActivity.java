@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.RectF;
 import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -33,6 +34,7 @@ import com.dudu.reader.R;
 import com.dudu.reader.data.ReaderSettings;
 import com.dudu.reader.data.Theme;
 import com.dudu.reader.service.BookService;
+import com.dudu.reader.service.PdfContentFrame;
 import com.dudu.reader.service.PdfDoc;
 import com.dudu.reader.service.PdfPageRenderer;
 
@@ -90,6 +92,10 @@ public class PdfReaderActivity extends AppCompatActivity {
     private int mPageIndex;
     private boolean mIsTopBarShown;
     private boolean mIsLoading;
+    /** 全书统一内容框是否已探测（只探一次） */
+    private boolean mFrameProbed;
+    /** 全书统一内容框（归一化）；null = 按整页适配 */
+    private RectF mFrame;
     private BroadcastReceiver mBatteryReceiver;
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
@@ -314,6 +320,8 @@ public class PdfReaderActivity extends AppCompatActivity {
         updateInfoLabel();
         final int want = index;
         mDecodeExecutor.execute(() -> {
+            // 第一页：先探一次全书内容框（只有整页 CCITT 扫描书才做），后面每页共用同一个框
+            RectF frame = ensureFrame();
             Bitmap bmp = null;
             String error = null;
             try {
@@ -326,12 +334,16 @@ public class PdfReaderActivity extends AppCompatActivity {
             }
             final Bitmap result = bmp;
             final String err = error;
+            final RectF newFrame = frame;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) {
                     if (result != null) {
                         result.recycle();
                     }
                     return;
+                }
+                if (newFrame != null) {
+                    mPageView.setFrame(newFrame);
                 }
                 if (want != mPageIndex) {
                     // 用户已经翻到别的页了，这张丢掉
@@ -350,6 +362,22 @@ public class PdfReaderActivity extends AppCompatActivity {
         });
     }
 
+    /** 全书统一内容框：只在解码线程第一次调用时探一次（null = 不做内容框，按整页适配） */
+    private RectF ensureFrame() {
+        if (!mFrameProbed) {
+            mFrameProbed = true;
+            try {
+                PdfContentFrame.Box box = PdfContentFrame.probe(mDoc, mPageCount,
+                        getResources().getDisplayMetrics().widthPixels,
+                        getResources().getDisplayMetrics().heightPixels);
+                mFrame = box == null ? null : new RectF(box.l, box.t, box.r, box.b);
+            } catch (RuntimeException | OutOfMemoryError e) {
+                mFrame = null;
+            }
+        }
+        return mFrame;
+    }
+
     /**
      * 把一页变成位图。
      * 扫描版「整页一张图」走自带解码（快、与 v1.9.1 一致）；其余页交给系统 PdfRenderer 整页渲染。
@@ -357,7 +385,7 @@ public class PdfReaderActivity extends AppCompatActivity {
     private Bitmap renderPage(PdfDoc doc, int index) throws PdfDoc.PdfException {
         if (doc != null) {
             List<PdfDoc.ImageInfo> images = doc.imagesOfPage(index);
-            if (isFullPageScan(doc, index, images)) {
+            if (PdfContentFrame.isScanPage(doc, index, images)) {
                 try {
                     return decodeScanImage(images.get(0));
                 } catch (RuntimeException | PdfDoc.PdfException | OutOfMemoryError e) {
@@ -370,33 +398,6 @@ public class PdfReaderActivity extends AppCompatActivity {
         } catch (IOException e) {
             throw new PdfDoc.PdfException(e.getMessage() == null ? "渲染失败" : e.getMessage());
         }
-    }
-
-    /**
-     * 这一页是不是「整页就一张图」的扫描页：单张图、CCITT 传真或 JPEG、尺寸占页面一半以上。
-     * 只有这种页才走自带解码；图文混排页（多张 logo/印章小图）必须整页渲染，不能只挑一张。
-     */
-    private static boolean isFullPageScan(PdfDoc doc, int index, List<PdfDoc.ImageInfo> images) {
-        if (images.size() != 1) {
-            return false;
-        }
-        PdfDoc.ImageInfo img = images.get(0);
-        String f = img.mFilter == null ? "" : img.mFilter;
-        boolean fax = f.startsWith("CCITT") || f.startsWith("CCF");
-        boolean jpeg = "DCTDecode".equals(f) || "DCT".equals(f);
-        if (!fax && !jpeg) {
-            return false;
-        }
-        float[] box = doc.mediaBox(doc.pageDict(index));
-        float pw = Math.abs(box[2] - box[0]);
-        float ph = Math.abs(box[3] - box[1]);
-        int rot = doc.pageRotate(doc.pageDict(index));
-        if (rot == 90 || rot == 270) {
-            float t = pw;
-            pw = ph;
-            ph = t;
-        }
-        return img.mWidth >= pw * 0.5f && img.mHeight >= ph * 0.5f;
     }
 
     /** 自带解码：CCITT 1-bit 传真 / JPEG / Flate 灰度与 RGB */

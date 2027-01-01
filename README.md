@@ -2,9 +2,36 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.9.2 正式版，2027-01-01）
+## 当前状态（v1.9.3 正式版，2027-01-01）
 
-`bash tools/check.sh` 全绿（10 套 / 2816 条 + PdfCheck 24 条，失败 0）。v1.9.2 让**书架上其他类型的 PDF 也能正常显示**：纯文字 PDF（合同、社保参保证明、登记申请书）、图文混排的电子发票 / 电子保单（logo、二维码、表格、印章）、整页扫描图藏在 Form XObject 或滤镜链 / ASCII85 里的 PDF，全部整页渲染正确；同时修了 `PdfDoc` 两个解析 bug（xref 流 / 对象流），原来「xref 流解析失败」打不开的 PDF 现在能打开，《舰船知识》从 15 页恢复为 36 页。
+`bash tools/check.sh` 全绿（10 套 / 2816 条 + PdfCheck 24 条 + FrameCheck 62 条，失败 0）。v1.9.3 让**扫描版 PDF 去掉页边留白、正文占满屏幕，放大后翻页保持缩放比例和位置**：打开时抽样十几页量出全书统一「内容框」，按框适配（《印度对华战争》放大 1.19 倍）；`PdfViewGeometry` 用「缩放倍数 + 归一化中心」记录视图状态，换页不再重置。
+
+### v1.9.3 变更（2027-01-01）
+
+- **起因**：用户「pdf 留白多，一般阅读时会放大，让有字的部分屏占比更大，在放大后，换到下一页时仍保持同样的比例和位置。请用《印度对华战争.pdf》来调试」
+- **新增 `service/PdfContentFrame.java`**（纯 Java，~330 行）：探测全书统一内容框
+  - `boxOfBits(byte[] bits, w, h)`：1bpp 打包位图（每字节 8 像素高位在前，1=墨）→ 行/列墨量投影 `span(ink, thr, gap, minLen)`：行 `thr=max(2,round(w*0.01))`、`gap=max(2,round(h*0.012))`、`minLen=max(3,round(h*0.02))`；列 `thr=max(2,round(h*0.01))`、`gap=max(2,round(w*0.02))`、`minLen=max(3,round(w*0.02))`；块按 gap 合并、块长不足丢弃（去扫描噪点）；四周 `BOX_PAD=0.005`。另有 `boxOfArgb(int[] argb, w, h)`（亮度 `(r*77+g*150+b*29)>>8 < 128` 算墨）
+  - `usable(box)`：宽、高都 ≥ `MIN_FILL=0.40`（章首页、标题页、空白页不算样本）
+  - `probe(PdfDoc doc, int pageCount, float viewW, float viewH)`：先看页 0 与中间页是否「整页一张 CCITT 图」（`scanImageOfPage` 只认 CCITT/CCF 滤镜），都不是直接返回 `null`（纯文字 / 图文混排 / JPEG 扫描书不做）；等距抽 `min(17, pageCount)` 页，样本不足 `MIN_SAMPLES=3` 返回 `null`；并集后加 `MARGIN=0.02` 安全边；放大收益 `gain(frame, viewW, viewH, pageW, pageH) < MIN_GAIN=1.04` 返回 `null`
+  - `isScanPage(doc, index, images)` 从 `PdfReaderActivity` 搬来（单张图、CCITT*/CCF*/DCTDecode/DCT、尺寸 ≥ 页面 50%、`/Rotate` 90/270 宽高互换）
+  - **《印度对华战争.pdf》实测**：559 页；位图第 0/1 页 832×1192、其余 736×1142；空白页 [9,63,321,503]；正文页内容框中位 L 0.098 / T 0.106 / R 0.879 / B 0.877。Java 实现 `probe` 结果 **`Box(0.0592, 0.0766, 0.9299, 0.9199)`**，耗时 114 ms，全书 559 页 **0 页内容落在框外**，4 页空白；Leaf3 上相对整页适配增益 **1.186×**，HONOR 上 1.149×
+- **新增 `ui/PdfViewGeometry.java`**（纯 Java，可进自检）：视图几何状态只有 `mZoom`（1~`MAX_ZOOM=4`，相对内容框适配）与归一化中心 `(mCenterU, mCenterV)`（0~1 相对位图宽高）
+  - `baseScale(viewW, viewH, bmpW, bmpH) = min(viewW/(bmpW*fw), viewH/(bmpH*fh))`；`displaySize` = `bmpW*base*zoom, bmpH*base*zoom`；`displayOrigin = (viewW/2 - centerU*dw, viewH/2 - centerV*dh)`
+  - `setZoomAt(zoom, fx, fy, ...)` 焦点补偿：先算焦点下归一化点 `u = centerU + (fx-cx)/dw`，改 zoom 后反算 `centerU = u - (fx-cx)/ndw`；`panBy(dx, dy)`：`centerU -= dx/dw`
+  - `clamp()`：`halfU = viewW/(2*dw)`，`centerU = halfU>=0.5 ? 0.5 : max(halfU, min(1-halfU, centerU))`；`settle()`：`zoom < ZOOM_EPS=1.02` 时回 1 并回框中心
+  - **`onBitmapChanged()`（翻页保持的关键）**：未放大 → 回框中心；放大 → **原样保留 zoom 与归一化中心**；`setFrame` 无效框（宽或高 < `MIN_FRAME=0.05`）退回 (0,0,1,1)
+- **`ui/PdfPageView.java` 重写**：去掉 `mTx/mTy/mBaseScale`，全部委托 `PdfViewGeometry mGeo`；`setFrame(RectF)`（set 后 `clamp`）、`setBitmap(Bitmap)`（null → 清空复位；非 null → `onBitmapChanged()` + 按新位图尺寸 `clamp`）、`isZoomed()` / `resetZoom()` / `zoom()`；`onScale` → `setZoomAt(zoom*factor, focusX, focusY, ...)`，`ACTION_MOVE` 单指放大时 `panBy`，`ACTION_UP/CANCEL` → `settle`；`onSizeChanged` clamp
+- **`ui/PdfReaderActivity.java`**：新增字段 `mFrameProbed / mFrame`；`ensureFrame()` 在解码线程首次调用，`PdfContentFrame.probe(...)` 结果转 `RectF`（异常 / OOM → null 退回整页）；`showPage` 里 UI 线程**先** `mPageView.setFrame(newFrame)` 再 `setBitmap(result)`；`renderPage` 改调 `PdfContentFrame.isScanPage`（删私有 `isFullPageScan`）
+- **自检**：新增 `tools/FrameCheck.java` 62 条（`boxOfBits` 合成 G4 位图 / 全白 null / 稀疏噪点 null / `usable` 正反例、`boxOfArgb`、`union/pad/gain`、`PdfViewGeometry` 初始态、`baseScale`、焦点补偿、`panBy`、换页后 zoom 与归一化中心保持且整页显示高度不变、夹紧上下限、zoom 1~4、回弹回框中心、非对称框中心、无效框退回整页、1.05 算放大保留、未放大换页回框中心）；`tools/check.sh` 编译清单加 `PdfContentFrame.java`（紧跟 CcittFax）与 `PdfViewGeometry.java`（紧跟 PageFlip），步骤 7 接入 `FrameCheck`；全量 10 套 2816 条 + PdfCheck 24 条 + **FrameCheck 62 条** 全绿
+- **Leaf3 真机（`6D6B80DF`，Android 11 / SDK 30，1264×1680）v1.9.3 验证**：
+  - 内容框适配生效：第 16 页字明显变大、左右留白消失（截屏墨迹行 59..1580、列 144..1132）；正文行距 57 px（适配后）vs 旧版 48 px
+  - 双指放大（`PinchInject out`）→ 放大、中心不动；放大后点右 1/3 翻页（16→17）**保持**；放大后单指拖动再翻页（17→18）**保持**；放大后点左 1/3 翻上一页（20→19）**保持**；连续翻两页（18→19→20）保持
+  - 快速双击（`TapInject 632 840 2 120`，间隔 120 ms）→ 复位回内容框适配（行距 56.5）
+  - 跨位图尺寸页：第 1 页（832×1192）放大 → 翻到第 2、3 页（736×1142）保持；往返：第 3 页放大拖动 → 翻到 2 → 翻回 3 保持
+  - 空白页 64、章首页 65「第一章 对撞的方针」显示正常未被裁
+  - 回归：`build/FrameProbe2` 对本地 22 个 PDF 跑 `probe`，**只有 `india.pdf` 返回 Box，其余 21 个（电子保单、社保、合伙企业、05712、东郭先生、1从水手到囚徒、舰船知识等）全部 null** → 非 CCITT 扫描书仍走整页适配，行为不变
+- **未验证**：HONOR 300 Pro（离线）未装 v1.9.3；Leaf3 上未实测非扫描书（如《004东郭先生》JPEG 扫描书）在 v1.9.3 下的显示回归；真机双指/双击靠 `app_process` 注入（`PinchInject` / `TapInject`，反射 `InputManager.injectInputEvent`）完成，`uiautomator runtest` 在 Leaf3 固件上缺 `android.test.RepetitiveTest` 跑不起来
+- **版本**：`versionCode 23` / `versionName 1.9.3`，release 包 42,830,616 B，md5 `e5ccbd73d5b3b1b4194cde5bcc3a6b40`，sha256 `7dece288458385c6eeef053dc361f8744dbbdba748dcf94f12fda0ff533eda13`
 
 ### v1.9.2 变更（2027-01-01）
 
@@ -391,6 +418,8 @@ bash tools/check.sh
 | 朗读管线 | 142 |
 | 朗读并发 | 28 |
 | 翻页几何 | 1190 |
+| PDF 解析（PdfCheck） | 24 |
+| PDF 内容框与缩放几何（FrameCheck） | 62 |
 
 真实书籍差分不在默认流程里，手动跑：`node tools/diff-books.js "D:/workbuddy/小程序/测试书"`。
 
