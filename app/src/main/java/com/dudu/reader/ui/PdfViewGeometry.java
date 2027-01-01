@@ -14,10 +14,12 @@ package com.dudu.reader.ui;
  */
 public final class PdfViewGeometry {
 
-    /** 最大放大倍数（相对内容框适配） */
+    /** 最大放大倍数（相对适配） */
     public static final float MAX_ZOOM = 4.0f;
-    /** 小于这个倍数算没放大：回弹到 1，翻页回到内容框居中 */
-    public static final float ZOOM_EPS = 1.02f;
+    /** 最小缩小倍数（相对适配）：双指还能把页面缩到适配的 0.4 倍（整页模式下就是缩小页面） */
+    public static final float MIN_ZOOM = 0.4f;
+    /** 与 1 相差不超过它算「正好适配」：回弹回 1，翻页回到框中心 */
+    public static final float ZOOM_EPS = 0.02f;
     /** 内容框至少要有这么大，否则当无效退回整页 */
     public static final float MIN_FRAME = 0.05f;
 
@@ -54,11 +56,15 @@ public final class PdfViewGeometry {
         return mFrame[3];
     }
 
+    /**
+     * 是否偏离适配大小（放大或缩小都算）：偏离时单指拖动画面，翻页保持当前比例与位置；
+     * 正好适配（|zoom-1| ≤ ZOOM_EPS）时翻页回到框中心。
+     */
     public boolean isZoomed() {
-        return mZoom > ZOOM_EPS;
+        return Math.abs(mZoom - 1f) > ZOOM_EPS;
     }
 
-    /** 设置内容框（归一化）；无效则退回整页。没放大时重新居中到内容框中心 */
+    /** 设置内容框（归一化）；无效则退回整页。正好适配时重新居中到内容框中心 */
     public void setFrame(float l, float t, float r, float b) {
         if (r - l < MIN_FRAME || b - t < MIN_FRAME) {
             mFrame[0] = 0f;
@@ -71,15 +77,15 @@ public final class PdfViewGeometry {
             mFrame[2] = clamp01(r);
             mFrame[3] = clamp01(b);
         }
-        if (mZoom <= ZOOM_EPS) {
+        if (!isZoomed()) {
             mZoom = 1f;
             centerOnFrame();
         }
     }
 
-    /** 换页 / 换位图：保留 zoom 与归一化中心；没放大就回到内容框居中 */
+    /** 换页 / 换位图：保留 zoom 与归一化中心；正好适配就回到内容框居中 */
     public void onBitmapChanged() {
-        if (mZoom <= ZOOM_EPS) {
+        if (!isZoomed()) {
             mZoom = 1f;
             centerOnFrame();
         }
@@ -127,6 +133,7 @@ public final class PdfViewGeometry {
 
     /**
      * 在焦点 (fx, fy) 处把缩放调到 zoom，保持焦点下的画面不动。
+     * zoom 范围 [MIN_ZOOM, MAX_ZOOM]：能放大到 4 倍，也能缩小到适配的 0.4 倍。
      * viewW/viewH 是视图尺寸，bmpW/bmpH 是当前位图尺寸。
      */
     public void setZoomAt(float zoom, float fx, float fy,
@@ -134,7 +141,7 @@ public final class PdfViewGeometry {
         if (viewW <= 0 || viewH <= 0 || bmpW <= 0 || bmpH <= 0) {
             return;
         }
-        float next = Math.max(1f, Math.min(MAX_ZOOM, zoom));
+        float next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
         if (next == mZoom) {
             return;
         }
@@ -180,9 +187,9 @@ public final class PdfViewGeometry {
         mCenterV = halfV >= 0.5f ? 0.5f : Math.max(halfV, Math.min(1f - halfV, mCenterV));
     }
 
-    /** 松手回弹：没放大就回到内容框居中 */
+    /** 松手回弹：接近适配大小（|zoom-1| ≤ ZOOM_EPS）就吸附回 1 并回到内容框居中；明显放大 / 缩小则保持 */
     public void settle(int viewW, int viewH, int bmpW, int bmpH) {
-        if (mZoom < ZOOM_EPS) {
+        if (!isZoomed()) {
             mZoom = 1f;
             centerOnFrame();
             clamp(viewW, viewH, bmpW, bmpH);

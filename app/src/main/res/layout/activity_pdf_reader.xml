@@ -21,29 +21,33 @@
         android:textColor="#8A8578"
         android:text="@string/pdf_loading" />
 
-    <!-- 顶部工具条：默认隐藏，点屏幕中部滑出 -->
+    <!-- 顶部工具条：默认隐藏，点屏幕中部滑出。
+         v1.9.5 起改成两行：上面书名 + 页码信息，下面一整排 4 个大按钮（各占 1/4 宽、44dp 高），
+         按钮大、离屏幕右边缘远（Leaf3 屏幕边缘触摸不灵，靠边的小按钮按不到）。 -->
     <LinearLayout
         android:id="@+id/pdfTopBar"
-        android:orientation="horizontal"
+        android:orientation="vertical"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:padding="4dp"
+        android:paddingLeft="8dp"
+        android:paddingRight="16dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="8dp"
         android:background="#EFE8D8"
         android:elevation="6dp"
-        android:visibility="gone"
-        android:gravity="center_vertical">
+        android:clickable="true"
+        android:visibility="gone">
 
         <LinearLayout
             android:id="@+id/pdfTitleBlock"
             android:orientation="vertical"
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:paddingLeft="8dp"
-            android:paddingRight="8dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
+            android:paddingLeft="4dp"
+            android:paddingRight="4dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
             android:clickable="true"
             android:focusable="true">
 
@@ -51,7 +55,7 @@
                 android:id="@+id/pdfBookLabel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textSize="11sp"
+                android:textSize="12sp"
                 android:textColor="#8A8578"
                 android:maxLines="1"
                 android:ellipsize="end" />
@@ -60,7 +64,7 @@
                 android:id="@+id/pdfInfoLabel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textSize="13sp"
+                android:textSize="14sp"
                 android:textColor="#8A8578"
                 android:maxLines="1"
                 android:ellipsize="end"
@@ -68,49 +72,66 @@
                 android:paddingBottom="2dp" />
         </LinearLayout>
 
-        <Button
-            android:id="@+id/pdfPrevBtn"
-            android:text="@string/pdf_prev"
-            android:textSize="12sp"
-            android:minWidth="0dp"
-            android:paddingLeft="8dp"
-            android:paddingRight="8dp"
-            android:layout_marginStart="4dp"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+        <!-- 4 个按钮均分一整行：每个约 1/4 屏宽、44dp 高，手指好按 -->
+        <LinearLayout
+            android:id="@+id/pdfButtonRow"
+            android:orientation="horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical">
 
-        <Button
-            android:id="@+id/pdfNextBtn"
-            android:text="@string/pdf_next"
-            android:textSize="12sp"
-            android:minWidth="0dp"
-            android:paddingLeft="8dp"
-            android:paddingRight="8dp"
-            android:layout_marginStart="4dp"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/pdfPrevBtn"
+                android:text="@string/pdf_prev"
+                android:textSize="16sp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingLeft="8dp"
+                android:paddingRight="8dp"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="6dp" />
 
-        <Button
-            android:id="@+id/pdfJumpBtn"
-            android:text="@string/pdf_jump"
-            android:textSize="12sp"
-            android:minWidth="0dp"
-            android:paddingLeft="8dp"
-            android:paddingRight="8dp"
-            android:layout_marginStart="4dp"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/pdfNextBtn"
+                android:text="@string/pdf_next"
+                android:textSize="16sp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingLeft="8dp"
+                android:paddingRight="8dp"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="6dp" />
 
-        <Button
-            android:id="@+id/pdfModeBtn"
-            android:text="@string/pdf_mode"
-            android:textSize="12sp"
-            android:minWidth="0dp"
-            android:paddingLeft="8dp"
-            android:paddingRight="8dp"
-            android:layout_marginStart="4dp"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/pdfJumpBtn"
+                android:text="@string/pdf_jump"
+                android:textSize="16sp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingLeft="8dp"
+                android:paddingRight="8dp"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="6dp" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/pdfModeBtn"
+                android:text="@string/pdf_mode"
+                android:textSize="16sp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingLeft="8dp"
+                android:paddingRight="8dp"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- 底部信息行：左时间、中页码、右电量 -->

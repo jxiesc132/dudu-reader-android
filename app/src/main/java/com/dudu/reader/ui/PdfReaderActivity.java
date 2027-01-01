@@ -181,7 +181,7 @@ public class PdfReaderActivity extends AppCompatActivity {
         ViewCompat.setOnApplyWindowInsetsListener(mRoot, (v, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
                     | WindowInsetsCompat.Type.displayCutout());
-            mTopBar.setPadding(dp(4), dp(4) + bars.top, dp(4), dp(4));
+            mTopBar.setPadding(dp(8), dp(6) + bars.top, dp(16), dp(8));
             mBottomBar.setPadding(bars.left, dp(2), bars.right, dp(2) + bars.bottom + dp(6));
             return insets;
         });
@@ -208,8 +208,9 @@ public class PdfReaderActivity extends AppCompatActivity {
         styleButton(mModeBtn, palette);
     }
 
+    /** 顶栏按钮：v1.9.5 起放大（44dp 高、16sp 字），墨水屏上手指好按 */
     private void styleButton(Button button, Theme.Palette palette) {
-        PillButton.styleCompact(button, palette, false, true);
+        PillButton.style(button, palette, false, true, 44, 10, 4, 16);
     }
 
     private void setupListeners() {

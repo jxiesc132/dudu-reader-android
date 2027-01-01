@@ -2,9 +2,25 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.9.4 正式版，2027-01-01）
+## 当前状态（v1.9.5 正式版，2027-01-01）
 
-`bash tools/check.sh` 全绿（10 套 / 2816 条 + PdfCheck 24 条 + FrameCheck 77 条，失败 0）。v1.9.4 给扫描版 PDF 的「去页边留白」加了开关：顶栏「版式」按钮可选**自动去留白**（默认）或**整页**，选择记住；其余同 v1.9.3。
+`bash tools/check.sh` 全绿（10 套 / 2816 条 + PdfCheck 24 条 + FrameCheck 99 条，失败 0）。v1.9.5 把 PDF 阅读页顶栏改成两行、4 个按钮放大到 44dp 高 / 16sp 字并离屏幕右边缘 16dp（Leaf3 边缘触摸不灵，旧版「版式」按不到）；整页模式支持双指自由缩小到 0.4 倍、放大到 4 倍，缩小后翻页保持比例位置；其余同 v1.9.4。
+
+### v1.9.5 变更（2027-01-01）
+
+- **起因**：用户「在 leaf3 上“版式”按钮按不到，这组按钮放大一些，leaf3 在靠近屏幕边缘的位置触摸不太好。现在是自动去留白，没测到全页显示。希望整页时能自由放大或缩小页面」
+- **`res/layout/activity_pdf_reader.xml`**：顶栏 `pdfTopBar` 改纵向两行——`pdfTitleBlock`（书名 12sp + 副标题 14sp，占满整行）在上，`pdfButtonRow` 在下：4 个按钮各 `layout_width=0dp` / `layout_weight=1` / `layout_height=44dp` / `textSize=16sp`，间距 6dp，顶栏 `paddingLeft 8dp / paddingRight 16dp`；按钮标签改为 `androidx.appcompat.widget.AppCompatButton`
+- **`ui/PdfReaderActivity.java`**：`styleButton` 改 `PillButton.style(button, palette, false, true, 44, 10, 4, 16)`；insets 监听里顶栏 padding 改 `dp(8), dp(6)+bars.top, dp(16), dp(8)`
+- **`ui/PdfViewGeometry.java`**：新增 `MIN_ZOOM = 0.4f`，`setZoomAt` 下限 1 → `MIN_ZOOM`；`ZOOM_EPS` 由 1.02 改为 0.02（语义变为「与 1 的差」），`isZoomed()` → `Math.abs(mZoom - 1f) > ZOOM_EPS`，`setFrame` / `onBitmapChanged` / `settle` 改判 `!isZoomed()`；`settle` 在接近 1 时吸附回 1 并回框中心，画面比视图小时居中
+- **`tools/FrameCheck.java`**：几何断言更新（0.5 能缩到且算偏离适配、0.4 下限、缩小松手不回弹、缩小时拖不动、1.01 / 0.99 吸附回 1、0.9 缩小换页保持 zoom 与中心、整页 0.4~4、双击复位），77 → **99** 条，全绿
+- **Leaf3 真机（`6D6B80DF`，Android 11，1264×1680）v1.9.5 验证**：
+  - 顶栏 4 按钮 bounds：上一页 `[15,91][311,174]`、下一页 `[322,91][618,174]`、跳页 `[629,91][926,174]`、版式 `[937,91][1234,174]`（旧版 32px 高、版式 `[1170,32][1256,64]` 距右边 8px）；「版式」一点即开，上一页 / 下一页 / 跳页都正常
+  - 《印度对华战争》切「整页」→ 整页显示（留白回来、字变小、副标题「共 559 页 · 整页」）；双指缩小 → 页面缩到约一半居中（0.4 下限）；双指放大 → 约 1.15 倍；放大后点右翻页保持比例；双击复位；切回「自动去留白」恢复
+  - 强杀重开仍记住「整页」；版式对话框当前项打勾
+  - 测完删 `/data/local/tmp/pinch2.dex`、`tap.dex`、`pinch.dex`、`/sdcard/_t.png`、`/sdcard/_u.xml`
+- **未验证**：HONOR 300 Pro（离线）未装 v1.9.5
+- **坑**：`MaterialButton` 在「weight 均分 + 显式 44dp 高 + `setPadding`」组合下整颗被涂成纯黑（背景 tint 失效、文字被盖住）→ 换 `AppCompatButton` 走 `GradientDrawable` 分支即正常；双指注入 12ms×24 步太快 ScaleGestureDetector 收不到过程，改 40ms×40 步才生效
+- **版本**：`versionCode 25` / `versionName 1.9.5`，release 包 42,834,712 B，md5 `74b3d87cf9798f61f3daa434f5a46aa5`，sha256 `eb98a02d5c9efa37ed39e674d4ffcd8d53cba35d64c90d275933d6933d6f240d`
 
 ### v1.9.4 变更（2027-01-01）
 

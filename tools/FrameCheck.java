@@ -200,13 +200,48 @@ public class FrameCheck {
         near("夹紧 centerU 顶到 half", g.centerU(), Math.min(0.5f, halfU), 1e-5f);
         near("夹紧 centerV 顶到 half", g.centerV(), Math.min(0.5f, halfV), 1e-5f);
 
-        // 6) 缩小到 1 以下：夹回 1，回弹后中心回内容框中心
+        // 6) 缩小到 1 以下：能缩到 0.4 倍（整页模式就是缩小页面），画面比视图小则居中
         g.setZoomAt(0.5f, vw / 2f, vh / 2f, vw, vh, bw0, bh0);
-        near("zoom 下限 1", g.zoom(), 1f, 1e-6f);
-        ok("zoom=1 不算放大", !g.isZoomed());
+        near("zoom 能缩到 0.5", g.zoom(), 0.5f, 1e-6f);
+        ok("0.5 算偏离适配（可拖动 / 翻页保持）", g.isZoomed());
         g.settle(vw, vh, bw0, bh0);
-        near("回弹后 centerU = 内容框中心", g.centerU(), 0.5f, 1e-6f);
-        near("回弹后 centerV = 内容框中心", g.centerV(), 0.5f, 1e-6f);
+        near("缩小松手不回弹", g.zoom(), 0.5f, 1e-6f);
+        near("画面比视图小 → 居中 U", g.centerU(), 0.5f, 1e-6f);
+        near("画面比视图小 → 居中 V", g.centerV(), 0.5f, 1e-6f);
+        // 继续缩：夹到 MIN_ZOOM = 0.4
+        g.setZoomAt(0.1f, vw / 2f, vh / 2f, vw, vh, bw0, bh0);
+        near("zoom 下限 0.4", g.zoom(), PdfViewGeometry.MIN_ZOOM, 1e-6f);
+        // 缩小时拖动：画面比视图小 → 中心强制 0.5（拖不动）
+        g.panBy(-300f, -200f, vw, vh, bw0, bh0);
+        near("缩小时拖不动 U", g.centerU(), 0.5f, 1e-6f);
+        near("缩小时拖不动 V", g.centerV(), 0.5f, 1e-6f);
+
+        // 6b) 接近 1（|zoom-1| ≤ 0.02）：松手吸附回 1 并回到框中心
+        PdfViewGeometry ga = new PdfViewGeometry();
+        ga.setFrame(0.1f, 0.1f, 0.9f, 0.9f);
+        ga.setZoomAt(1.01f, 200f, 300f, vw, vh, bw, bh);
+        ok("1.01 不算偏离适配", !ga.isZoomed());
+        ga.panBy(-80f, -60f, vw, vh, bw, bh);
+        ga.settle(vw, vh, bw, bh);
+        near("1.01 松手吸附回 1", ga.zoom(), 1f, 1e-6f);
+        near("吸附后回框中心 U", ga.centerU(), 0.5f, 1e-6f);
+        near("吸附后回框中心 V", ga.centerV(), 0.5f, 1e-6f);
+        ga.setZoomAt(0.99f, 200f, 300f, vw, vh, bw, bh);
+        ok("0.99 不算偏离适配", !ga.isZoomed());
+        ga.settle(vw, vh, bw, bh);
+        near("0.99 松手吸附回 1", ga.zoom(), 1f, 1e-6f);
+
+        // 6c) 缩小状态（0.9 倍）翻页：zoom 与位置保持，和放大时同一套逻辑
+        PdfViewGeometry gb = new PdfViewGeometry();
+        gb.setFrame(0.1f, 0.1f, 0.9f, 0.9f);
+        gb.setZoomAt(0.9f, vw / 2f, vh / 2f, vw, vh, bw, bh);
+        ok("0.9 算偏离适配", gb.isZoomed());
+        gb.panBy(0f, -60f, vw, vh, bw, bh);
+        float ub = gb.centerU(), vb = gb.centerV();
+        gb.onBitmapChanged();
+        near("缩小换页 zoom 保持 0.9", gb.zoom(), 0.9f, 1e-6f);
+        near("缩小换页 centerU 保持", gb.centerU(), ub, 1e-6f);
+        near("缩小换页 centerV 保持", gb.centerV(), vb, 1e-6f);
 
         // 7) 非对称内容框：未放大时中心 = 内容框中心；放大后焦点缩放不跑偏
         PdfViewGeometry g2 = new PdfViewGeometry();
@@ -268,6 +303,19 @@ public class FrameCheck {
         float[] fullSz = g6.displaySize(vw, vh, bw, bh);
         ok("整页显示不超出视图宽", fullSz[0] <= vw + 0.5f);
         ok("整页显示不超出视图高", fullSz[1] <= vh + 0.5f);
+        // 整页模式下双指缩小 / 放大：0.4 ~ 4 都能到，缩小后整页比视图小、居中
+        g6.setZoomAt(0.4f, vw / 2f, vh / 2f, vw, vh, bw, bh);
+        near("整页缩到 0.4", g6.zoom(), 0.4f, 1e-6f);
+        ok("整页 0.4 算偏离适配", g6.isZoomed());
+        g6.settle(vw, vh, bw, bh);
+        near("整页缩小松手不回弹", g6.zoom(), 0.4f, 1e-6f);
+        near("整页缩小后居中 U", g6.centerU(), 0.5f, 1e-6f);
+        near("整页缩小后居中 V", g6.centerV(), 0.5f, 1e-6f);
+        g6.setZoomAt(9f, vw / 2f, vh / 2f, vw, vh, bw, bh);
+        near("整页能放大到 4", g6.zoom(), 4f, 1e-6f);
+        g6.reset();
+        near("双击复位回 1", g6.zoom(), 1f, 1e-6f);
+        ok("复位后不算偏离适配", !g6.isZoomed());
         // 再切回去留白：回到内容框、复位
         g6.setFrameAndReset(0.06f, 0.08f, 0.93f, 0.92f);
         near("切回去留白 zoom 回 1", g6.zoom(), 1f, 1e-6f);
