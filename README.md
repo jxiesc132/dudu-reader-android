@@ -28,7 +28,7 @@
   - `broken.cbz` 导入 → 弹「导入失败：这本 CBZ 漫画打不开：zip END header not found」，书架不新增条目
   - **坑**：真机点开漫画弹 toast 后 `finish()`——`ComicReaderActivity.onCreate` 里写成了 `pdfFileOf`（`.pdf` 槽），应为 `comicFileOf`（`.comic` 槽）；`am start -a android.intent.action.VIEW ... -n com.dudu.reader/.ui.ShelfActivity` 必须带 `--grant-read-uri-permission`（flg 0x1），否则 `openInputStream` 无权限、导入静默失败
   - 测完 `/sdcard/Documents` 留下 `sample.cbz` / `sample.cbr` / `sample-rar5.cbr` / `broken.cbz` / `fresh1-3.cbz`（测试样本）
-- **未验证**：Leaf3（`6D6B80DF`）、HONOR 300 Pro（`AB8DUT4B20000347`）离线未装 v1.9.8；junrar 源码补丁未入库（`%TEMP%\junrar_probe\src_android`，124 个 .java），`junrar-android-8.1.2.jar` 的复现构建暂无脚本
+- **未验证**：Leaf3（`6D6B80DF`）、HONOR 300 Pro（`AB8DUT4B20000347`）离线未装 v1.9.8；junrar 补丁源码已入库 `tools/junrar-android/src`（124 个 .java），`bash tools/junrar-android/build.sh` 可重编 `app/libs/junrar-android-8.1.2.jar`（重编后 146 个 class、与发布包逐文件一致，`check.sh` 全绿）
 - **版本**：`versionCode 28` / `versionName 1.9.8`，release 包 42,949,400 B，md5 `ff4b7d20f20c65e0da0d7b55d860a5ee`，sha256 `4b5c630076556ad99a556e037f4544ee128146ae7389a361e6361fd791ae5997`
 
 ### v1.9.7 变更（2027-01-02）
