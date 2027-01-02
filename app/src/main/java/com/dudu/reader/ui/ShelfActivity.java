@@ -51,8 +51,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 书架页：导入书籍、列出书籍、搜索书名、按分类筛选、长按菜单（置顶 / 分类 / 删除）、点书进阅读页。
@@ -295,10 +297,10 @@ public class ShelfActivity extends AppCompatActivity {
         startActivity(intent);
     }
 
-    /** 长按书籍卡片：置顶 / 分类 / 删除 */
+    /** 长按书籍卡片：置顶 / 重命名 / 分类 / 删除 */
     private void showBookMenu(BookService.Book book) {
         boolean isPin = !book.mIsPinned;
-        String[] items = {isPin ? "置顶" : "取消置顶", getString(R.string.category_menu), "删除本书"};
+        String[] items = {isPin ? "置顶" : "取消置顶", "重命名…", getString(R.string.category_menu), "删除本书"};
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(book.mTitle)
                 .setItems(items, (d, which) -> {
@@ -309,6 +311,8 @@ public class ShelfActivity extends AppCompatActivity {
                         Toast.makeText(this, isPin ? "已置顶" : "已取消置顶", Toast.LENGTH_SHORT).show();
                         refresh();
                     } else if (which == 1) {
+                        showRenameDialog(book);
+                    } else if (which == 2) {
                         showCategoryDialog(book);
                     } else {
                         confirmRemove(book);
@@ -317,6 +321,54 @@ public class ShelfActivity extends AppCompatActivity {
                 .create();
         dialog.show();
         UiStyle.styleDialog(dialog, palette());
+    }
+
+    /** 重命名：微信随机名（如 9e20…_m）导入的老条目可以在这里改成对的书名 */
+    private void showRenameDialog(BookService.Book book) {
+        EditText input = new EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        input.setText(book.mTitle == null ? "" : book.mTitle);
+        input.setSelectAllOnFocus(true);
+        input.setTextColor(palette().mFg);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("重命名")
+                .setView(input)
+                .setPositiveButton(R.string.category_save, null)
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    String next = input.getText().toString().trim();
+                    if (next.isEmpty()) {
+                        Toast.makeText(this, "书名不能为空", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (applyRename(book, next)) {
+                        dialog.dismiss();
+                    }
+                }));
+        dialog.show();
+        UiStyle.styleDialog(dialog, palette());
+    }
+
+    /** 把新书名写回书目（文件名沿用原扩展名）；和别的书重名时拒绝并提示 */
+    private boolean applyRename(BookService.Book book, String newTitle) {
+        String ext = BookParser.extOf(book.mFileName);
+        String newName = ext.isEmpty() ? newTitle : newTitle + "." + ext;
+        synchronized (mBookLock) {
+            BookService.Book dup = mBookService.findDuplicate(newName, book.mFileSize);
+            if (dup != null && !dup.mId.equals(book.mId)) {
+                Toast.makeText(this, "书架上已有同名书籍：" + dup.mTitle, Toast.LENGTH_SHORT).show();
+                return false;
+            }
+            Map<String, Object> patch = new LinkedHashMap<>();
+            patch.put("title", newTitle);
+            patch.put("fileName", newName);
+            mBookService.updateBook(book.mId, patch);
+        }
+        Toast.makeText(this, "已重命名为：" + newTitle, Toast.LENGTH_SHORT).show();
+        refresh();
+        return true;
     }
 
     /** 给一本书设置分类：输入新分类名，或点一下已有分类直接填入 */
@@ -1065,6 +1117,7 @@ public class ShelfActivity extends AppCompatActivity {
     }
 
     private String getDisplayName(Uri uri) {
+        String cursorName = null;
         String[] proj = {OpenableColumns.DISPLAY_NAME};
         try (Cursor cursor = getContentResolver().query(uri, proj, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
@@ -1072,7 +1125,7 @@ public class ShelfActivity extends AppCompatActivity {
                 if (idx >= 0) {
                     String name = cursor.getString(idx);
                     if (name != null && !name.isEmpty()) {
-                        return cleanName(name);
+                        cursorName = name;
                     }
                 }
             }
@@ -1080,57 +1133,11 @@ public class ShelfActivity extends AppCompatActivity {
             // 微信等 App 的 content provider 可能不支持 query，或查询时抛异常：下面按 URI 路径兜底
             Log.w(TAG, "query display name failed: " + e);
         }
-        // 查不到 DISPLAY_NAME：从 URI 路径末段取文件名（URL 解码后）
-        String fallback = nameFromUri(uri);
-        if (fallback != null && !fallback.isEmpty()) {
-            return cleanName(fallback);
-        }
-        return DEFAULT_BOOK_NAME;
-    }
-
-    /** 从 content:// / file:// URI 的路径里猜文件名：末段 → 再往前的段（跳过纯数字段） */
-    private static String nameFromUri(Uri uri) {
-        if (uri == null) {
-            return null;
-        }
-        List<String> segments = uri.getPathSegments();
-        if (segments == null) {
-            return null;
-        }
-        for (int i = segments.size() - 1; i >= 0; i--) {
-            String seg = segments.get(i);
-            if (seg == null || seg.isEmpty()) {
-                continue;
-            }
-            String decoded = Uri.decode(seg);
-            if (decoded.indexOf('.') > 0) {
-                return decoded;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * 规范化外部传进来的文件名：
-     * 去掉路径前缀（有些 App 给 /storage/.../x.pdf 这种完整路径）、
-     * 去掉微信常见的「0@」编号前缀（0@/xxx/书名.pdf 或 0@书名.pdf），
-     * 去掉控制字符与换行。
-     */
-    private static String cleanName(String name) {
-        String s = name.replace('\u0000', ' ').trim();
-        int slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
-        if (slash >= 0 && slash < s.length() - 1) {
-            s = s.substring(slash + 1).trim();
-        }
-        // 微信「用其他应用打开」的显示名偶尔带 "0@" / "1@" 前缀
-        if (s.length() > 2 && s.charAt(1) == '@' && Character.isDigit(s.charAt(0))) {
-            s = s.substring(2).trim();
-            slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
-            if (slash >= 0 && slash < s.length() - 1) {
-                s = s.substring(slash + 1).trim();
-            }
-        }
-        return s.isEmpty() ? DEFAULT_BOOK_NAME : s;
+        // 微信 c2c/opendata 的 URI：DISPLAY_NAME 与路径末段都是随机串（<32hex>_<msgid>_m.txt），
+        // 真实文件名（微信对话里显示的那个）在 query 的 displayName 参数里；按优先顺序综合选
+        String picked = BookNaming.pick(uri == null ? null : uri.toString(), cursorName, DEFAULT_BOOK_NAME);
+        Log.d(TAG, "display name: cursor=" + cursorName + " picked=" + picked);
+        return picked.isEmpty() ? DEFAULT_BOOK_NAME : picked;
     }
 
     private static String stripExtension(String name) {

@@ -94,7 +94,8 @@ javac -encoding UTF-8 -cp "$LIB_CP" -d build/classes \
   app/src/main/java/com/dudu/reader/tts/VoiceTrim.java \
   app/src/main/java/com/dudu/reader/ui/PageFlip.java \
   app/src/main/java/com/dudu/reader/ui/PdfViewGeometry.java \
-  app/src/main/java/com/dudu/reader/ui/FlowBarMath.java
+  app/src/main/java/com/dudu/reader/ui/FlowBarMath.java \
+  app/src/main/java/com/dudu/reader/ui/BookNaming.java
 
 echo "== 7. 编译并运行校验 =="
 javac -encoding UTF-8 -cp "build/classes;$LIB_CP" -d build/classes \
@@ -102,7 +103,7 @@ javac -encoding UTF-8 -cp "build/classes;$LIB_CP" -d build/classes \
   tools/ServiceCheck.java tools/LibraryCheck.java tools/ParseCheck.java \
   tools/MobiCheck.java tools/TtsCheck.java tools/TtsControllerCheck.java \
   tools/FlipCheck.java tools/PdfCheck.java tools/FrameCheck.java tools/ComicCheck.java \
-  tools/DjvuCheck.java
+  tools/DjvuCheck.java tools/NamingCheck.java
 java -Dfile.encoding=UTF-8 -cp build/classes DiffCheck app/src/main/assets build/js-expect.tsv
 java -Dfile.encoding=UTF-8 -cp build/classes LayoutCheck build/js-layout.tsv build/js-title.tsv
 java -Dfile.encoding=UTF-8 -cp build/classes RenderCheck app/src/main/assets
@@ -117,6 +118,7 @@ java -Dfile.encoding=UTF-8 -cp build/classes PdfCheck build/samples
 java -Dfile.encoding=UTF-8 -cp build/classes FrameCheck
 java -Dfile.encoding=UTF-8 -cp "build/classes;$LIB_CP" ComicCheck build/samples
 java -Dfile.encoding=UTF-8 -cp "build/classes;$LIB_CP" DjvuCheck build/samples
+java -Dfile.encoding=UTF-8 -cp build/classes NamingCheck
 
 # 真实书籍差分：需要外部测试书目录，不在仓库里，所以不放进默认流程。
 # 手动跑：

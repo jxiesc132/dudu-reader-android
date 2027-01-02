@@ -2,9 +2,33 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.9.9 正式版，2027-01-02）
+## 当前状态（v1.9.10 正式版，2027-01-02）
 
-`bash tools/check.sh` 全绿（10 套 / 2864 条 + PdfCheck 24 条 + FrameCheck 109 条 + Comic c heck 36 条 + DjvuCheck 59 条，失败 0）。v1.9.9 三件事：**DjVu 格式**（纯 Java 解码器 `DjvuDoc`，整页位图阅读，复用 PDF 阅读页）、**微信文件直达**（`ACTION_VIEW` + `ACTION_SEND` 双入口、ClipData 兜底、`ShelfActivity` 改 `singleTask`、无文件名时按魔数嗅探格式并顺延命名）、**同文件已在书架上就不再导入**（提示「已在书架上：书名」并直接打开原条目）。
+`bash tools/check.sh` 全绿（10 套 / 2864 条 + PdfCheck 24 条 + FrameCheck 109 条 + Comic c heck 36 条 + DjvuCheck 59 条 + NamingCheck 40 条，失败 0）。v1.9.10 两件事：**微信文件名**（微信 c2c/opendata 的 URI 里路径末段与 `DISPLAY_NAME` 都是随机串 `<32位hex>_<数字>_m.txt`，真实文件名在 query 的 `displayName` 参数里；新增 `BookNaming` 按 cursor → `displayName` → 路径 → 兜底的顺序挑，随机名不摆上书架）、**长按重命名**（书架卡片菜单加「重命名…」，老版本用随机名导入的条目可以改回原名）。
+
+### v1.9.10 变更（2027-01-02）
+
+- **起因**：用户「在微信打开的文件被命名为一个随机名字. 应该改为在微信对话中的名字，比如手机上“文件传输助手”中的“五代风华.txt”」
+- **根因（真机 `dumpsys activity activities` 的 `readUriPermissions` 实证）**：微信给的真实 intent URI 是
+  `content://com.tencent.mm.external.fileprovider/c2c/opendata/9e/64/9e20f478899dc29eb19741386f9343c8_4944031949028817964_m.txt?displayName=%E4%BA%94%E4%BB%A3%E9%A3%8E%E5%8D%8E.txt`
+  —— cursor 的 `DISPLAY_NAME` 与路径末段都是随机串，**真实文件名在 query 的 `displayName` 参数里（URL 编码）**；「用嘟嘟阅读打开」与「更多打开方式」两条入口的 URI 形态一致
+- **新增 `ui/BookNaming.java`**（纯 Java，可进自检）：`isWechatRandomName`（`^[0-9a-fA-F]{32}_\d+_m(\.[A-Za-z0-9]+)?$`）、`displayNameFromQuery`（`&` 分割、key 大小写不敏感、`#` 片段截断、`URLDecoder.decode(s.replace("+", "%2B"), "UTF-8")` 不把 `+` 当空格、解完再 `clean`）、`nameFromPath`、`pick(uriString, cursorName, fallback)`（cursor 非随机名 → query `displayName` 非随机名 → 路径末段非随机名 → fallback）、`clean`（去 NUL 用删除不是换空格、去路径前缀、去 `0@` / `1@` 前缀）
+- **`ui/ShelfActivity.java`**：
+  - `getDisplayName(Uri)` 改为把 cursor 的 `DISPLAY_NAME` 交给 `BookNaming.pick` 综合挑选，空则 `DEFAULT_BOOK_NAME`；加 `Log.d(TAG, "display name: cursor=… picked=…")` 便于真机核对；删除原 `nameFromUri` / `cleanName`（逻辑移入 `BookNaming`）
+  - `showBookMenu` 菜单 4 项：`置顶/取消置顶 / 重命名… / 分类… / 删除本书`（原 `which==1` 分类顺延到 2）
+  - 新增 `showRenameDialog(book)`（`EditText` 预填当前书名、`setSelectAllOnFocus(true)`、标题「重命名」、正按钮「保存」、负按钮「取消」、空名 Toast「书名不能为空」、`applyRename` 返回 true 才 dismiss）
+  - 新增 `applyRename(book, newTitle)`：`fileName = newTitle + "." + 原扩展名`；`findDuplicate(newName, book.mFileSize)` 命中别的书 → Toast「书架上已有同名书籍：…」拒绝；否则 `updateBook` 写 `title` + `fileName`，Toast「已重命名为：…」并 `refresh()`
+- **新增 `tools/NamingCheck.java`**（40 条）：随机名判定 9、query `displayName` 12、`pick` 10、`clean` / `nameFromPath` 9
+- **`tools/check.sh`**：编译清单加 `BookNaming.java`；运行段加 `NamingCheck`
+- **`app/build.gradle`**：`versionCode 30` / `versionName "1.9.10"`
+- **HONOR 300 Pro 真机（`AB8DUT4B20000347`，Android 17 / SDK 37，1224×2700，微信 8.0.81）验证**：
+  - 真实微信「文件传输助手」里的 `五代风华.txt`：「用嘟嘟阅读打开」与「更多打开方式」两条入口 → logcat `open intent: …content://com.tencent.mm.external.fileprovider/c2c/opendata/…_m.txt?displayName=%E4%BA%94%E4%BB%A3%E9%A3%8E%E5%8D%8E.txt`、`display name: cursor=五代风华.txt picked=五代风华.txt` → 命中查重，Toast「已在书架上：五代风华」并打开原条目，书架不新增随机名条目
+  - adb 造随机名 URI：`am start -a android.intent.action.VIEW -d 'content://media/external/file/1000128076?displayName=%E5%BE%AE%E4%BF%A1%E6%94%B9%E5%90%8D%E6%B5%8B%E8%AF%95.txt' -t text/plain --grant-read-uri-permission -n com.dudu.reader/.ui.ShelfActivity`（该媒体条目 `_display_name` 是 `9e20…_m.txt`）→ logcat `display name: cursor=9e20…_m.txt picked=微信改名测试.txt` → 书架出现「微信改名测试」，未出现随机串
+  - 重命名：长按随机名条目（414 章 TXT）→「重命名…」→ 输入「五代」保存 → 书架显示「五代」、随机名消失；再试改成「五代风华」→ 被查重拒绝 Toast「书架上已有同名书籍：五代风华」（与书架已有「五代风华」同大小，确认 `applyRename` 查重生效）；最后把该重复条目用「删除本书」清掉
+  - 测完清理：删「微信改名测试」「五代」两个测试条目，删 `/sdcard/Download/9e20…_m.txt` 与媒体库记录（`content delete --uri content://media/external/file --where "_id=1000128076"`），书架恢复 8 本（满唐华彩 / 五代风华 / 印度对华战争 / 绍宋 / 二鬼子汉奸李富贵 / 晚明 / 终宋 / 初刻拍案惊奇）
+  - **坑**：`uiautomator dump` 在微信界面取不到节点，靠截图定坐标；重命名对话框弹着输入法时「保存」在 (1020,1013)，收起时在 (1022,1540)；`adb input text` 不能输中文，用拼音 + 点候选 (180,1830) 拼出「五代风华」
+- **未验证**：Leaf3（`6D6B80DF`）离线未装 v1.9.10；小米平板 6 Max 14（`256070d9`）未装 v1.9.10；真微信「发送到其他应用」带 content URI 的 `ACTION_SEND` 路径仍未实测
+- **版本**：`versionCode 30` / `versionName 1.9.10`，release 包 42,969,880 B，md5 `c565a324381be4cee6a3f9ddabdef1a5`，sha256 `b3a9eacaa0c5ea84384a256f506266305b223a0f0c8a04ae133718577fc4e200`
 
 ### v1.9.9 变更（2027-01-02）
 
