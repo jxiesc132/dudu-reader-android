@@ -81,4 +81,9 @@
     <string name="pdf_mode_no_frame">这本书没有可裁的页边留白，两种版式看起来一样</string>
     <string name="pdf_info_crop">共 %1$d 页 · 去留白</string>
     <string name="pdf_info_full">共 %1$d 页 · 整页</string>
+    <string name="comic_loading">正在打开漫画…</string>
+    <string name="comic_open_failed">这本漫画打不开：%1$s</string>
+    <string name="comic_no_page">这一页没有可显示的图片</string>
+    <string name="comic_reimport">漫画文件丢了，请重新导入这本书</string>
+    <string name="comic_unknown_error">文件已损坏或格式不支持</string>
 </resources>

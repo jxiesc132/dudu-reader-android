@@ -39,6 +39,7 @@ import com.dudu.reader.service.BookService;
 import com.dudu.reader.service.Chapter;
 import com.dudu.reader.service.ChapterBuilder;
 import com.dudu.reader.service.ChapterResolver;
+import com.dudu.reader.service.ComicDoc;
 import com.dudu.reader.service.PdfDoc;
 import com.dudu.reader.service.PdfPageRenderer;
 import com.dudu.reader.service.TextDecoder;
@@ -72,6 +73,8 @@ public class ShelfActivity extends AppCompatActivity {
             + "· sherpa-onnx（Apache-2.0）\n"
             + "· ONNX Runtime（MIT）\n"
             + "· Apache Commons Compress（Apache-2.0）\n"
+            + "· junrar（UnRar License）\n"
+            + "· SLF4J（MIT）\n"
             + "· AndroidX / Material Components（Apache-2.0）";
 
     private BookService mBookService;
@@ -137,6 +140,9 @@ public class ShelfActivity extends AppCompatActivity {
                 "application/x-mobipocket-ebook", "application/vnd.amazon.ebook",
                 "application/x-fictionbook+xml", "text/html", "application/rtf", "text/rtf",
                 "application/vnd.oasis.opendocument.text", "text/markdown",
+                // CBZ / CBR 漫画压缩包：各家文件管理器给的 MIME 不统一，常见几种都列上
+                "application/vnd.comicbook+zip", "application/vnd.comicbook-rar",
+                "application/x-cbz", "application/x-cbr", "application/x-comicbook",
                 // FB2 系统没注册 MIME，扫描结果是 application/octet-stream，不加这条在选择器里看不到
                 "application/octet-stream", "*/*"}));
         mAboutBtn.setOnClickListener(v -> showAboutDialog());
@@ -213,10 +219,16 @@ public class ShelfActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
-    /** 打开一本书的阅读页：PDF 走 PDF 阅读页，其余走文本阅读页 */
+    /** 打开一本书的阅读页：PDF 走 PDF 阅读页，CBZ/CBR 漫画走漫画阅读页，其余走文本阅读页 */
     private void openBook(BookService.Book book) {
         if (BookService.isPdfBook(book)) {
             Intent intent = new Intent(ShelfActivity.this, PdfReaderActivity.class);
+            intent.putExtra("bookId", book.mId);
+            startActivity(intent);
+            return;
+        }
+        if (BookService.isComicBook(book)) {
+            Intent intent = new Intent(ShelfActivity.this, ComicReaderActivity.class);
             intent.putExtra("bookId", book.mId);
             startActivity(intent);
             return;
@@ -454,9 +466,16 @@ public class ShelfActivity extends AppCompatActivity {
             String name = getDisplayName(uri);
             temp = copyToTemp(uri);
             String title = stripExtension(name);
-            if ("pdf".equals(BookParser.extOf(name))) {
+            String ext = BookParser.extOf(name);
+            if ("pdf".equals(ext)) {
                 // PDF 不进文本解析：只探一次页数，原文件按 id 存进私有目录，阅读页按页解码
                 BookService.Book book = importPdf(name, title, temp);
+                runOnUiThread(() -> onImported(book));
+                return;
+            }
+            if ("cbz".equals(ext) || "cbr".equals(ext)) {
+                // 漫画压缩包同理：探一次图片页数，原包存进私有目录，阅读页按页解出图片
+                BookService.Book book = importComic(name, title, temp);
                 runOnUiThread(() -> onImported(book));
                 return;
             }
@@ -536,6 +555,62 @@ public class ShelfActivity extends AppCompatActivity {
             book.mTextPath = "";
             mBookService.savePdf(book.mId, temp);
             // 旧乱码条目的正文与章节表清掉，免得残留占地方
+            File oldText = new File(mBookService.filesDir(), book.mId + ".txt");
+            if (oldText.exists() && !oldText.delete()) {
+                oldText.deleteOnExit();
+            }
+            File oldChapters = new File(mBookService.rootDir(), "chapters_" + book.mId + ".json");
+            if (oldChapters.exists() && !oldChapters.delete()) {
+                oldChapters.deleteOnExit();
+            }
+            if (dup != null) {
+                mBookService.updateBook(book.mId, book.toMap());
+            } else {
+                mBookService.addBook(book);
+            }
+            return book;
+        }
+    }
+
+    /**
+     * 导入 CBZ / CBR 漫画：探一次图片页数，原压缩包按 id 存到私有目录。
+     * 页数由 {@link ComicDoc} 数（zip 列条目 / rar 列文件头，不解压），
+     * 打不开或没有图片页就抛错让书架提示原因。
+     */
+    private BookService.Book importComic(String name, String title, File temp) throws IOException {
+        ComicDoc doc = null;
+        int pageCount;
+        try {
+            doc = ComicDoc.open(temp);
+            pageCount = doc.pageCount();
+        } catch (ComicDoc.ComicException e) {
+            String reason = e.getMessage() == null ? "文件已损坏或格式不支持" : e.getMessage();
+            throw new IllegalStateException("这本 " + BookParser.extOf(name).toUpperCase(Locale.ROOT)
+                    + " 漫画打不开：" + reason);
+        } finally {
+            if (doc != null) {
+                doc.close();
+            }
+        }
+        if (pageCount <= 0) {
+            throw new IllegalStateException("这本漫画里没找到图片页，可能不是标准文件");
+        }
+        synchronized (mBookLock) {
+            long size = temp.length();
+            BookService.Book dup = mBookService.findDuplicate(name, size);
+            BookService.Book book = dup != null ? dup : new BookService.Book();
+            if (book.mId == null || book.mId.isEmpty()) {
+                book.mId = BookService.newId();
+            }
+            book.mTitle = title;
+            book.mFileName = name;
+            book.mFileSize = size;
+            book.mTotalChars = 0;
+            book.mChapterCount = 0;
+            book.mPageCount = pageCount;
+            book.mTextPath = "";
+            mBookService.saveComic(book.mId, temp);
+            // 旧条目的正文与章节表清掉，免得残留占地方
             File oldText = new File(mBookService.filesDir(), book.mId + ".txt");
             if (oldText.exists() && !oldText.delete()) {
                 oldText.deleteOnExit();

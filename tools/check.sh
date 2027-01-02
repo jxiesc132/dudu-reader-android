@@ -31,7 +31,10 @@ node tools/make-pdf.js >/dev/null
 
 echo "== 6. 编译纯 Java 核心层 =="
 rm -rf build/classes && mkdir -p build/classes
-javac -encoding UTF-8 -d build/classes \
+# ComicDoc 用 junrar + slf4j 读 CBR，这两个 jar 在 app/libs 里。
+# 注意：javac/java 是 Windows 原生程序，classpath 分隔符要用分号（Git Bash 的冒号它不认）
+LIB_CP="app/libs/junrar-android-8.1.2.jar;app/libs/slf4j-api-1.7.30.jar"
+javac -encoding UTF-8 -cp "$LIB_CP" -d build/classes \
   app/src/main/java/com/dudu/reader/util/Json.java \
   app/src/main/java/com/dudu/reader/util/FileIo.java \
   app/src/main/java/com/dudu/reader/util/Digest.java \
@@ -52,6 +55,7 @@ javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/service/ChapterRemap.java \
   app/src/main/java/com/dudu/reader/service/ChapterResolver.java \
   app/src/main/java/com/dudu/reader/service/PdfDoc.java \
+  app/src/main/java/com/dudu/reader/service/ComicDoc.java \
   app/src/main/java/com/dudu/reader/service/CcittFax.java \
   app/src/main/java/com/dudu/reader/service/PdfContentFrame.java \
   app/src/main/java/com/dudu/reader/service/LayoutEngine.java \
@@ -89,11 +93,11 @@ javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/ui/FlowBarMath.java
 
 echo "== 7. 编译并运行校验 =="
-javac -encoding UTF-8 -cp build/classes -d build/classes \
+javac -encoding UTF-8 -cp "build/classes;$LIB_CP" -d build/classes \
   tools/DiffCheck.java tools/LayoutCheck.java tools/RenderCheck.java \
   tools/ServiceCheck.java tools/LibraryCheck.java tools/ParseCheck.java \
   tools/MobiCheck.java tools/TtsCheck.java tools/TtsControllerCheck.java \
-  tools/FlipCheck.java tools/PdfCheck.java tools/FrameCheck.java
+  tools/FlipCheck.java tools/PdfCheck.java tools/FrameCheck.java tools/ComicCheck.java
 java -Dfile.encoding=UTF-8 -cp build/classes DiffCheck app/src/main/assets build/js-expect.tsv
 java -Dfile.encoding=UTF-8 -cp build/classes LayoutCheck build/js-layout.tsv build/js-title.tsv
 java -Dfile.encoding=UTF-8 -cp build/classes RenderCheck app/src/main/assets
@@ -106,6 +110,7 @@ java -Dfile.encoding=UTF-8 -cp build/classes TtsControllerCheck
 java -Dfile.encoding=UTF-8 -cp build/classes FlipCheck build/js-flip.tsv
 java -Dfile.encoding=UTF-8 -cp build/classes PdfCheck build/samples
 java -Dfile.encoding=UTF-8 -cp build/classes FrameCheck
+java -Dfile.encoding=UTF-8 -cp "build/classes;$LIB_CP" ComicCheck build/samples
 
 # 真实书籍差分：需要外部测试书目录，不在仓库里，所以不放进默认流程。
 # 手动跑：

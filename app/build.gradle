@@ -10,8 +10,8 @@ android {
         applicationId "com.dudu.reader"
         minSdk 24          // Android 7.0 起，覆盖绝大多数在用机型
         targetSdk 34
-        versionCode 27
-        versionName "1.9.7"
+        versionCode 28
+        versionName "1.9.8"
         // 朗读引擎只保留 arm64-v8a：ZipVoice 需 3GB 以上内存，32 位机型必然跑不动；
         // x86_64 仅模拟器用得上，留在包里白白多出 40MB，v1.2 起去掉
         ndk {
@@ -53,4 +53,9 @@ dependencies {
     // AAR 内的类是 Kotlin 1.7.1 产物，kotlin-stdlib 由 appcompat 传递进来，不再单独声明
     implementation files('libs/sherpa-onnx-2.0.4.aar')
     implementation 'org.apache.commons:commons-compress:1.26.2'
+    // CBR（RAR 漫画）解压：junrar 8.1.2 改自源码，把 FileTime/Instant 等 API 26 才有的调用
+    // 换成 long 毫秒（minSdk 24 跑不了原版 jar），去掉写本地目录的 LocalFolderExtractor/Junrar
+    implementation files('libs/junrar-android-8.1.2.jar')
+    // junrar 的日志门面：1.7.30 与 2.x 的 Logger 接口兼容，且不依赖 Java 8+ 的 ServiceLoader
+    implementation files('libs/slf4j-api-1.7.30.jar')
 }

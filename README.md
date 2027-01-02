@@ -2,9 +2,34 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.9.7 正式版，2027-01-02）
+## 当前状态（v1.9.8 正式版，2027-01-02）
 
-`bash tools/check.sh` 全绿（10 套 / 2864 条 + PdfCheck 24 条 + FrameCheck 109 条，失败 0）。v1.9.7 给 `BookParser` 新增 5 种电子书格式：**FB2（FictionBook）、HTML（htm / xhtml）、RTF、ODT（OpenDocument）、Markdown（md / markdown）**，并给书架加了「用其他应用打开」的 `ACTION_VIEW` 入口（FB2 系统识别成 `application/octet-stream`，在系统文件选择器里选不到）；其余同 v1.9.6。
+`bash tools/check.sh` 全绿（10 套 / 2864 条 + PdfCheck 24 条 + FrameCheck 109 条 + Comic c heck 36 条，失败 0）。v1.9.8 新增 **CBZ / CBR 漫画**阅读：把 zip（CBZ）或 rar（CBR，RAR4 / RAR5）压缩包里的图片按文件名自然排序当「页」，复用 PDF 阅读页的整页位图 + 缩放平移 + 顶栏 / 底栏骨架；CBR 用改过源码的 junrar 8.1.2（`app/libs/junrar-android-8.1.2.jar`，去掉了 API 26 引用以保住 minSdk 24）；其余同 v1.9.7。
+
+### v1.9.8 变更（2027-01-02）
+
+- **起因**：用户「继续 CBZ/CBR 漫画 功能」
+- **新增 `service/ComicDoc.java`**（纯 Java，可进自检）：`open(File)` 按扩展名 / 魔数分派 zip（`ZipFile`）或 rar（junrar `Archive`）；`pageCount()`、`pageName(i)`、`pageBytes(i)`、`isEncrypted()`、`close()`；过滤目录、`__MACOSX/`、`.` 开头隐藏文件、扩展名不在 `jpg/jpeg/png/webp/gif/bmp` 的条目；自然排序（数字段去前导零后先比位数再比字面：`2 < 10`；非数字段不区分大小写字典序）；RAR 路径 `\` → `/`；`ArchiveOptions.maxDictionarySize(256 MB)` 防手机 OOM
+- **新增 `ui/ComicReaderActivity.java`**：复用 `activity_pdf_reader.xml` 全部 id 与 `PdfPageView`、`PillButton`、`BatteryView`、`FlowBarLayout`、`UiStyle`；`mModeBtn` 隐藏（漫画没有「去留白」）；单线程 `comic-decode` 按需解当前页，`BitmapFactory` 先 `inJustDecodeBounds` 算 `inSampleSize`（长边上限 2200）再解码；点左 1/3 上一页、右 1/3 下一页、中 1/3 顶栏；顶栏「上一页 / 下一页 / 跳页」，3 秒自动收起；进度 `Progress.mChapterIndex = 页号`、`mPercent = (index+1)*100/pageCount`
+- **`service/BookService.java`**：新增 `comicFileOf(id)`（`files/<id>.comic`）、`saveComic(id, source)`（流式拷到 `.comic.tmp` 再 rename）、`hasComic(id)`；`removeBook` 清理 `.comic` / `.comic.tmp`；新增 `isComicBook(book)`（cbz/cbr）、`isPageBook(book)`（pdf/cbz/cbr）；`shelfMeta` 对 `isPageBook` 显示 `N 页`，页数 0 时漫画显示格式大写、PDF 显示「PDF」
+- **`ui/ShelfActivity.java`**：`openBook` 加 `isComicBook` → `ComicReaderActivity`；`runImport` 加 cbz/cbr 分支 → 新增 `importComic(name, title, temp)`（`ComicDoc.open` 探页数、查重、`saveComic`、清旧 txt/chapters、`addBook/updateBook`）；文件选择器 MIME 加 `application/vnd.comicbook+zip`、`application/vnd.comicbook-rar`、`application/x-cbz`、`application/x-cbr`、`application/x-comicbook`；`ABOUT_LICENSES` 加 junrar（UnRar License）、SLF4J（MIT）
+- **`res/values/strings.xml`**：新增 `comic_loading`、`comic_open_failed`、`comic_no_page`、`comic_reimport`、`comic_unknown_error`
+- **`AndroidManifest.xml`**：`ShelfActivity` VIEW filter 加 4 个漫画 MIME；新增 `ComicReaderActivity`（exported=false）
+- **`app/libs/junrar-android-8.1.2.jar`**（211,207 B，146 个 class）+ **`app/libs/slf4j-api-1.7.30.jar`**：原版 junrar 8.1.2 用了 `FileTime` / `Instant` / `Integer.compareUnsigned` / `Class.getTypeName` 等 API 26 的东西，minSdk 24 上会 `NoSuchMethodError`。**改源码而不是开 desugar**：时间字段改 `Long` 毫秒、无符号比较换自写 `cmpUnsigned`、`getTypeName()` 换 `getName()`、删掉 `LocalFolderExtractor` / `Junrar` / `AnalyzeHeapDump`，`javac --release 8` 重编 124 个源文件；用 `api-versions.xml` 复扫无 API>24 引用；原版 `junrar-8.1.2.jar` 已删
+- **`app/build.gradle`**：`versionCode 28` / `versionName "1.9.8"`；依赖加两个 jar
+- **`app/proguard-rules.pro`**：`-keep class com.github.junrar.**`、`-keep class org.slf4j.**`、`-dontwarn org.slf4j.**`
+- **`tools/make-samples.js`**：新增 `makePng`（64×96 调色板 PNG，底色 + 中部横条）、`sample.cbz`（`comic/p10.png`、`p2.png`、`p1.png` + `__MACOSX/._p1.png` + `.hidden.png` + `notes.txt`）、`sample.cbr`（手写 RAR4：MainHeader + 6 个 FileHeader（store）+ EndArc，块头 crc16 = crc32(块头[2..]) & 0xffff）、`sample-rar5.cbr`（手写 RAR5：`vint` 头 + crc32 覆盖 `[headSize..]`，MainBlock + FileBlock（`compInfo` method=0 store）+ EndArc）、`broken.cbz`
+- **新增 `tools/Comic c heck.java`**：36 条断言——CBZ 页数 / 自然序 p1,p2,p10 / PNG 魔数 / 三页互异 / 调色板颜色 / 未加密；CBR（RAR4）同上 + 越界抛 `ComicException`；CBR（RAR5）同上；坏 cbz / 不存在文件抛 `ComicException`；`isComicBook` / `isPageBook` / `shelfMeta` 三条
+- **`tools/check.sh`**：`LIB_CP="app/libs/junrar-android-8.1.2.jar;app/libs/slf4j-api-1.7.30.jar"`（Windows 原生 javac 只认分号）；编译清单加 `ComicDoc.java`；最后跑 `Comic c heck build/samples`
+- **小米平板 6 Max 14 真机（`256070d9`，Android 15，横屏 2880×1800）v1.9.8 验证**：
+  - `sample.cbz` 导入 → 书架「3 页 · 未读 · CBZ」；点开 `ComicReaderActivity`，阅读页显示第 1/3 页（PNG 底色 30,40,50），底栏 `1/3 · 33.3%`；点右侧翻到第 2 页（`2/3 · 66.7%`，底色变 20,30,40）、第 3 页（`3/3 · 100.0%`）；点中间呼出顶栏（书名 `sample`、`共 3 页`、按钮「上一页 / 下一页 / 跳页」，没有「版式」）；顶栏「下一页」按钮翻页 OK；「跳页」对话框预填 3、改 1 确定 → `1/3 · 33.3%`；退出书架显示「3 页 · 66.7% · CBZ」，重进回到第 2 页（进度恢复）
+  - `sample.cbr`（RAR4）同样：书架「3 页 · 未读 · CBR」→ 阅读页第 1/3 页（底色 10,60,10）→ 翻到第 2 页（60,10,10）→ 第 3 页（10,10,60）→ 退出书架「3 页 · 100.0% · CBR」
+  - `sample-rar5.cbr`（RAR5）同样：导入后直接进阅读页第 1/3 页（底色 20,20,90）→ 退出书架「3 页 · 33.3% · CBR」
+  - `broken.cbz` 导入 → 弹「导入失败：这本 CBZ 漫画打不开：zip END header not found」，书架不新增条目
+  - **坑**：真机点开漫画弹 toast 后 `finish()`——`ComicReaderActivity.onCreate` 里写成了 `pdfFileOf`（`.pdf` 槽），应为 `comicFileOf`（`.comic` 槽）；`am start -a android.intent.action.VIEW ... -n com.dudu.reader/.ui.ShelfActivity` 必须带 `--grant-read-uri-permission`（flg 0x1），否则 `openInputStream` 无权限、导入静默失败
+  - 测完 `/sdcard/Documents` 留下 `sample.cbz` / `sample.cbr` / `sample-rar5.cbr` / `broken.cbz` / `fresh1-3.cbz`（测试样本）
+- **未验证**：Leaf3（`6D6B80DF`）、HONOR 300 Pro（`AB8DUT4B20000347`）离线未装 v1.9.8；junrar 源码补丁未入库（`%TEMP%\junrar_probe\src_android`，124 个 .java），`junrar-android-8.1.2.jar` 的复现构建暂无脚本
+- **版本**：`versionCode 28` / `versionName 1.9.8`，release 包 42,949,400 B，md5 `ff4b7d20f20c65e0da0d7b55d860a5ee`，sha256 `4b5c630076556ad99a556e037f4544ee128146ae7389a361e6361fd791ae5997`
 
 ### v1.9.7 变更（2027-01-02）
 

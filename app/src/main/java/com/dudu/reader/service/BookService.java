@@ -472,6 +472,8 @@ public class BookService {
         deleteQuietly(new File(filesDir(), id + ".txt"));
         deleteQuietly(new File(filesDir(), id + ".pdf"));
         deleteQuietly(new File(filesDir(), id + ".pdf.tmp"));
+        deleteQuietly(new File(filesDir(), id + ".comic"));
+        deleteQuietly(new File(filesDir(), id + ".comic.tmp"));
     }
 
     private static void deleteQuietly(File file) {
@@ -682,6 +684,44 @@ public class BookService {
         return pdfFileOf(bookId).isFile();
     }
 
+    /** 漫画（CBZ/CBR）原文件在私有目录里的路径：files/&lt;id&gt;.comic（按 id 存，扩展名固定 .comic） */
+    public File comicFileOf(String bookId) {
+        return new File(filesDir(), bookId + ".comic");
+    }
+
+    /** 把导入的漫画压缩包拷进私有目录（流式，不整本进内存），返回落盘后的文件；失败抛 IOException */
+    public File saveComic(String bookId, File source) throws IOException {
+        FileIo.ensureDir(filesDir());
+        File dst = comicFileOf(bookId);
+        File tmp = new File(filesDir(), bookId + ".comic.tmp");
+        try (java.io.InputStream in = new java.io.FileInputStream(source);
+             FileOutputStream out = new FileOutputStream(tmp)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+        }
+        if (dst.exists() && !dst.delete()) {
+            // 旧文件删不掉时直接覆盖写也行，下面 renameTo 失败再兜底
+        }
+        if (!tmp.renameTo(dst)) {
+            // 个别文件系统 rename 不能覆盖：先删目标再试
+            if (dst.exists()) {
+                dst.delete();
+            }
+            if (!tmp.renameTo(dst)) {
+                throw new IOException("漫画文件落盘失败");
+            }
+        }
+        return dst;
+    }
+
+    /** 是否已保存过该书的漫画原文件 */
+    public boolean hasComic(String bookId) {
+        return comicFileOf(bookId).isFile();
+    }
+
     /** 按 UTF-8 流式保存正文到 app 私有目录，返回路径 */
     public String saveBookText(String bookId, String text) {
         try {
@@ -817,10 +857,11 @@ public class BookService {
         return ext.isEmpty() ? "" : ext.toUpperCase(Locale.ROOT);
     }
 
-    /** 书架卡片副标题：章数 · 进度 · 格式 · 分类（没分类时不带分类）；PDF 用「N 页」代替章数 */
+    /** 书架卡片副标题：章数 · 进度 · 格式 · 分类（没分类时不带分类）；PDF 与漫画用「N 页」代替章数 */
     public static String shelfMeta(Book book) {
-        String head = isPdfBook(book)
-                ? (book.mPageCount > 0 ? book.mPageCount + " 页" : "PDF")
+        String head = isPageBook(book)
+                ? (book.mPageCount > 0 ? book.mPageCount + " 页"
+                        : (isComicBook(book) ? formatOf(book.mFileName) : "PDF"))
                 : book.mChapterCount + " 章";
         String meta = head + " · " + book.mProgressText;
         String format = formatOf(book.mFileName);
@@ -834,6 +875,20 @@ public class BookService {
     /** 是否 PDF 书（按文件名扩展名判断） */
     public static boolean isPdfBook(Book book) {
         return book != null && "pdf".equals(BookParser.extOf(book.mFileName));
+    }
+
+    /** 是否漫画书（CBZ / CBR，按文件名扩展名判断） */
+    public static boolean isComicBook(Book book) {
+        if (book == null) {
+            return false;
+        }
+        String ext = BookParser.extOf(book.mFileName);
+        return "cbz".equals(ext) || "cbr".equals(ext);
+    }
+
+    /** 是否「按页翻」的书：PDF 与 CBZ/CBR 漫画 */
+    public static boolean isPageBook(Book book) {
+        return isPdfBook(book) || isComicBook(book);
     }
 
     /**

@@ -285,6 +285,153 @@ const md = [
 ].join('\n');
 fs.writeFileSync(path.join(OUT, 'sample.md'), md, 'utf8');
 
+
+// ===== CBZ / CBR 漫画样本 =====
+// 每页一张小 PNG（纯色块 + 序号色带），文件名故意乱序并混入干扰项：
+//   __MACOSX/._p1.png（AppleDouble）、.hidden.png（隐藏文件）、notes.txt（非图片）、子目录
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body), 0);
+  return Buffer.concat([len, body, crc]);
+}
+/** 生成一张 64x96 的 8-bit 调色板 PNG：底色 + 中部横条（用页码决定颜色，页间可区分） */
+function makePng(r, g, b, barR, barG, barB) {
+  const w = 64, h = 96;
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;   // bit depth
+  ihdr[9] = 3;   // color type: palette
+  ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  const plte = Buffer.from([r, g, b, barR, barG, barB]);
+  const raw = Buffer.alloc((1 + w) * h);
+  for (let y = 0; y < h; y++) {
+    raw[y * (1 + w)] = 0; // filter none
+    for (let x = 0; x < w; x++) {
+      raw[y * (1 + w) + 1 + x] = (y >= 40 && y < 56 && x >= 8 && x < 56) ? 1 : 0;
+    }
+  }
+  const idat = zlib.deflateSync(raw);
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([sig, pngChunk('IHDR', ihdr), pngChunk('PLTE', plte),
+    pngChunk('IDAT', idat), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+// CBZ：页名故意不按字典序（p10 在 p2 后面靠自然排序），p1 是隐藏文件干扰
+const cbzFiles = {
+  'comic/__MACOSX/._p1.png': Buffer.from('appledouble'),
+  'comic/.hidden.png': Buffer.from('hidden'),
+  'comic/notes.txt': 'not an image',
+  'comic/p10.png': makePng(10, 20, 30, 250, 250, 250),
+  'comic/p2.png': makePng(20, 30, 40, 240, 240, 240),
+  'comic/p1.png': makePng(30, 40, 50, 230, 230, 230),
+};
+fs.writeFileSync(path.join(OUT, 'sample.cbz'), makeZip(cbzFiles));
+
+// CBR：手写 RAR4（store，无压缩）。布局：
+//   签名 7B | MainHeader(13B) | FileHeader(7B+34B+name) + 原始数据 ... | EndArc(7B)
+// 每个块头 7 字节：crc16(2,LE) type(1) flags(2,LE) headSize(2,LE)，crc16 = crc32(块头[2..]) & 0xffff
+const RAR4_SIG = Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00]);
+function rar4Block(type, flags, body) {
+  const headSize = 7 + body.length;
+  const hdr = Buffer.alloc(7);
+  hdr[2] = type;
+  hdr.writeUInt16LE(flags, 3);
+  hdr.writeUInt16LE(headSize, 5);
+  const crc = crc32(Buffer.concat([hdr.subarray(2), body])) & 0xffff;
+  hdr.writeUInt16LE(crc, 0);
+  return Buffer.concat([hdr, body]);
+}
+function rar4File(name, data) {
+  const nameBuf = Buffer.from(name, 'utf8');
+  const body = Buffer.alloc(25 + nameBuf.length);
+  body.writeUInt32LE(data.length, 0);       // packSize
+  body.writeUInt32LE(data.length, 4);       // unpSize
+  body[8] = 2;                              // hostOS = Win32
+  body.writeUInt32LE(crc32(data), 9);       // fileCRC
+  body.writeUInt32LE(0x3d63036e, 13);       // fileTime（DOS 时间，随便一个固定值）
+  body[17] = 29;                            // unpVer 2.9
+  body[18] = 0x30;                          // unpMethod = store
+  body.writeUInt16LE(nameBuf.length, 19);   // nameSize
+  body.writeUInt32LE(0x20, 21);             // fileAttr = archive
+  nameBuf.copy(body, 25);
+  // flags 0x8020 = LONG_BLOCK | LHD_WINDOW128
+  return Buffer.concat([rar4Block(0x74, 0x8020, body), data]);
+}
+const mainBody = Buffer.alloc(6); // highPosAv(2) + posAv(4)
+const cbrPages = [
+  ['pages/02.png', makePng(60, 10, 10, 255, 255, 255)],
+  ['pages/01.png', makePng(10, 60, 10, 255, 255, 255)],
+  ['pages/10.png', makePng(10, 10, 60, 255, 255, 255)],
+  ['pages/notes.txt', Buffer.from('not an image')],
+  ['pages/__MACOSX/._01.png', Buffer.from('appledouble')],
+  ['pages/.hidden.png', Buffer.from('hidden')],
+];
+const cbrParts = [RAR4_SIG, rar4Block(0x73, 0, mainBody)];
+for (const [name, data] of cbrPages) cbrParts.push(rar4File(name, data));
+cbrParts.push(rar4Block(0x7b, 0x4000, Buffer.alloc(0)));
+fs.writeFileSync(path.join(OUT, 'sample.cbr'), Buffer.concat(cbrParts));
+
+// CBR5：手写 RAR5（store，无压缩），验证 junrar 的 RAR5 路径。
+// 布局：签名 8B（52 61 72 21 1a 07 01 00）| MainBlock | FileBlock+数据 ... | EndArc
+// 块：crc32(4,LE) 覆盖 [headSizeVint..块尾] | vint headSize（= type..块尾的字节数）| vint type | vint flags
+//     [vint dataSize（flags 有 0x0002 时）] | 类型字段...
+function rar5Vint(n) {
+  const out = [];
+  let v = n >>> 0;
+  while (true) {
+    const b = v & 0x7f;
+    v >>>= 7;
+    if (v) out.push(b | 0x80); else { out.push(b); break; }
+  }
+  return Buffer.from(out);
+}
+function rar5Block(type, flags, body) {
+  const hdr = Buffer.concat([rar5Vint(type), rar5Vint(flags), body]);
+  const headSize = rar5Vint(hdr.length);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32LE(crc32(Buffer.concat([headSize, hdr])), 0);
+  return Buffer.concat([crc, headSize, hdr]);
+}
+function rar5File(name, data) {
+  const nameBuf = Buffer.from(name, 'utf8');
+  const fields = Buffer.concat([
+    rar5Vint(0x0004),                    // fileFlags: FHFL_CRC32
+    rar5Vint(data.length),               // unpSize
+    rar5Vint(0x20),                      // fileAttr
+    (() => { const b = Buffer.alloc(4); b.writeUInt32LE(crc32(data), 0); return b; })(), // fileCRC
+    rar5Vint(0),                         // compInfo: method=0 store, algo=0 (RAR5)
+    rar5Vint(0),                         // hostOs
+    rar5Vint(nameBuf.length),
+    nameBuf,
+  ]);
+  // flags 0x0002 = HFL_DATA → flags 后紧跟 dataSize vint，再是字段
+  const hdr = Buffer.concat([rar5Vint(2), rar5Vint(0x0002), rar5Vint(data.length), fields]);
+  const headSize = rar5Vint(hdr.length);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32LE(crc32(Buffer.concat([headSize, hdr])), 0);
+  return Buffer.concat([crc, headSize, hdr, data]);
+}
+const RAR5_SIG = Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00]);
+const cbr5Pages = [
+  ['pics/10.png', makePng(90, 20, 20, 255, 255, 255)],
+  ['pics/2.png', makePng(20, 90, 20, 255, 255, 255)],
+  ['pics/1.png', makePng(20, 20, 90, 255, 255, 255)],
+  ['pics/readme.txt', Buffer.from('not an image')],
+  ['pics/__MACOSX/._1.png', Buffer.from('appledouble')],
+  ['pics/.hidden.png', Buffer.from('hidden')],
+];
+const cbr5Parts = [RAR5_SIG, rar5Block(1, 0, rar5Vint(0))];
+for (const [name, data] of cbr5Pages) cbr5Parts.push(rar5File(name, data));
+cbr5Parts.push(rar5Block(5, 0, rar5Vint(0)));
+fs.writeFileSync(path.join(OUT, 'sample-rar5.cbr'), Buffer.concat(cbr5Parts));
+
+// 坏文件：随机字节的 .cbz（导入应报错）
+fs.writeFileSync(path.join(OUT, 'broken.cbz'), Buffer.from('this is not a zip file at all'));
+
 console.log('samples -> ' + OUT);
 for (const f of fs.readdirSync(OUT)) {
   console.log('  ' + f + '  ' + fs.statSync(path.join(OUT, f)).size + ' bytes');

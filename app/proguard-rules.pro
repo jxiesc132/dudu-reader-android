@@ -19,3 +19,10 @@
 
 # Activity 由系统按 Manifest 类名实例化
 -keep public class * extends android.app.Activity
+
+# junrar（CBR 解压）：保守起见整包保留，避免 R8 裁掉按枚举名/异常类型判断的类
+-keep class com.github.junrar.** { *; }
+
+# SLF4J 的 LoggerFactory 按类名加载 StaticLoggerBinder；没有实现时应静默退回 NOP
+-dontwarn org.slf4j.**
+-keep class org.slf4j.** { *; }
