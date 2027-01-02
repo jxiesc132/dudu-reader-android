@@ -70,7 +70,7 @@ public class BookDiff {
         String text;
         List<BookParser.Heading> headings = new ArrayList<>();
         try {
-            if (BookParser.isZipBook(name) || BookParser.isMobiBook(name)) {
+            if (BookParser.isStructuredBook(name)) {
                 BookParser.Parsed parsed = BookParser.parse(file, name);
                 text = parsed.mText;
                 headings = parsed.mHeadings;

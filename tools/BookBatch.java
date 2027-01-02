@@ -91,7 +91,7 @@ public class BookBatch {
         String note = "";
 
         try {
-            if (BookParser.isZipBook(name) || BookParser.isMobiBook(name)) {
+            if (BookParser.isStructuredBook(name)) {
                 BookParser.Parsed parsed = BookParser.parse(file, name);
                 if (parsed == null) {
                     return row(name, ext, sizeMb, 0, 0, 0, 0, 0, 0, "失败", "解析器返回 null");

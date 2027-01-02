@@ -168,6 +168,123 @@ const docxFiles = {
 };
 fs.writeFileSync(path.join(OUT, 'sample.docx'), makeZip(docxFiles));
 
+// ===== FB2 样本：两个 section + 书名 + 要丢掉的 base64 图片 =====
+const fb2 = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+<description><title-info><genre>prose</genre><book-title>雾港手记</book-title><lang>zh</lang></title-info></description>
+<body>
+<section>
+<title><p>第一章 起雾</p></title>
+<epigraph><p>海雾来时，钟声也哑了。</p></epigraph>
+<empty-line/>
+<p>港口在雾里<emphasis>只剩</emphasis>轮廓。</p>
+<p>灯塔的光转了一圈又一圈。</p>
+</section>
+<section>
+<title><p>第二章 退潮</p></title>
+<p>潮水退去，滩上留下贝壳。</p>
+</section>
+</body>
+<binary id="cover.jpg" content-type="image/jpeg">AAAAQkJCQ0NDREREREVFRUU=</binary>
+</FictionBook>`;
+fs.writeFileSync(path.join(OUT, 'sample.fb2'), fb2, 'utf8');
+
+// ===== HTML 样本：title + 样式/脚本要丢掉 + br 换行 + 实体 =====
+const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>灯下漫笔</title>
+<style>body{color:red}</style>
+<script>var secret="不该出现";</script>
+</head>
+<body>
+<h1>第一章 灯下</h1>
+<p>窗外下着细雨，<b>灯影</b>在纸上摇晃。<br>远处传来更声。</p>
+<p>他说：&quot;夜还长。&quot;&nbsp;于是又翻了一页。&#x4e2d;&#38388;歇一会儿。</p>
+<h2>第二章 夜读</h2>
+<p>书页翻动，像风穿过竹林。</p>
+</body></html>`;
+fs.writeFileSync(path.join(OUT, 'sample.html'), html, 'utf8');
+
+// ===== RTF 样本：中文用 \uN? 转义，另有一处 \'hh 按 GBK 代码页解 =====
+function rtfEsc(s) {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code < 128) {
+      const ch = s[i];
+      if (ch === '\\' || ch === '{' || ch === '}') out += '\\' + ch;
+      else if (ch === '\n') out += '\\par ';
+      else out += ch;
+    } else {
+      const signed = code > 32767 ? code - 65536 : code;
+      out += '\\u' + signed + '?';
+    }
+  }
+  return out;
+}
+const rtf = `{\\rtf1\\ansi\\ansicpg936\\deff0
+{\\fonttbl{\\f0\\fnil SimSun;}{\\f1\\fnil Arial;}}
+{\\colortbl;\\red0\\green0\\blue0;}
+{\\*\\generator DuduTest;}
+{\\info{\\title ${rtfEsc('灯下漫笔')}}}
+\\pard\\f0\\fs24 ${rtfEsc('第一章 灯下')}\\par
+${rtfEsc('窗外下着细雨，灯影在纸上摇晃。')}\\par
+${rtfEsc('他说：')}\\'d6\\'d0\\'ce\\'c4${rtfEsc(' 也能解。')}\\par
+{\\pict\\pngblip 89504e47}\\par
+${rtfEsc('第二章 夜读')}\\par
+${rtfEsc('书页翻动，像风穿过竹林。')}\\par
+}`;
+fs.writeFileSync(path.join(OUT, 'sample.rtf'), rtf, 'utf8');
+
+// ===== ODT 样本：content.xml 的 text:h / text:p，脚注要剔除 =====
+const odtFiles = {
+  'mimetype': 'application/vnd.oasis.opendocument.text',
+  'META-INF/manifest.xml': `<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">
+<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>
+<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>`,
+  'meta.xml': `<?xml version="1.0" encoding="UTF-8"?>
+<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:dc="http://purl.org/dc/elements/1.1/"><office:meta><dc:title>山行记</dc:title></office:meta></office:document-meta>`,
+  'content.xml': `<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0">
+<office:body><office:text>
+<text:h text:outline-level="1">第一章 山行</text:h>
+<text:p>清晨的露水打湿了鞋面。</text:p>
+<text:p>他<text:span>停</text:span>下脚步<text:s/>看了看天色<text:line-break/>继续走。</text:p>
+<text:h text:outline-level="2">第二节 溪边</text:h>
+<text:p>溪水<text:note text:note-class="footnote"><text:note-body><text:p>这是脚注，不该进正文</text:p></text:note-body></text:note>很清。</text:p>
+</office:text></office:body></office:document-content>`
+};
+fs.writeFileSync(path.join(OUT, 'sample.odt'), makeZip(odtFiles));
+
+// ===== Markdown 样本 =====
+const md = [
+  '# 星夜札记',
+  '',
+  '## 第一节 观星',
+  '',
+  '夜里坐在屋顶上，**风很凉**，*星星*很亮。远处有 `code` 样式的字。',
+  '',
+  '- 第一颗星',
+  '- 第二颗星',
+  '',
+  '> 引用一句：天上有星。',
+  '',
+  '[官网](https://example.com) 和 ![插图](img/a.png) 都只是文字。',
+  '',
+  '---',
+  '',
+  '### 小标题',
+  '',
+  '```',
+  'let x = 1;',
+  '```'
+].join('\n');
+fs.writeFileSync(path.join(OUT, 'sample.md'), md, 'utf8');
+
 console.log('samples -> ' + OUT);
 for (const f of fs.readdirSync(OUT)) {
   console.log('  ' + f + '  ' + fs.statSync(path.join(OUT, f)).size + ' bytes');

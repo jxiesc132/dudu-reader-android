@@ -1,9 +1,12 @@
 package com.dudu.reader.service;
 
+import com.dudu.reader.util.FileIo;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -18,7 +21,8 @@ import java.util.zip.ZipFile;
 
 /**
  * 多格式电子书解析：EPUB（container → opf → spine → xhtml）、DOCX（word/document.xml）、
- * MOBI / AZW3（PDB 容器 + PalmDOC / HUFF-CDIC）。
+ * MOBI / AZW3（PDB 容器 + PalmDOC / HUFF-CDIC）、FB2（FictionBook XML）、HTML（htm/html/xhtml）、
+ * ODT（zip 里的 content.xml）、RTF（控制字剥离）、Markdown（去标记）。
  * 章节优先取书内自带目录（toc.ncx / nav.xhtml / filepos 锚点），没有目录时退回扫 h1~h3。
  *
  * @author AI-Generated
@@ -90,6 +94,47 @@ public class BookParser {
     private static final Pattern RE_TAG = Pattern.compile("<[^>]+>");
     private static final Pattern RE_ENTITY_NUM = Pattern.compile("&#(\\d+);");
     private static final Pattern RE_ENTITY_HEX = Pattern.compile("&#x([0-9a-fA-F]+);");
+    private static final Pattern RE_XML_ENCODING = Pattern.compile(
+            "<\\?xml[^>]*\\bencoding\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern RE_XML_HEAD = Pattern.compile("(?s)^\\s*<\\?xml[^>]*\\?>\\s*");
+    private static final Pattern RE_HTML_TITLE = Pattern.compile(
+            "<title[^>]*>([\\s\\S]*?)</title>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern RE_HTML_META_CHARSET = Pattern.compile(
+            "<meta[^>]*charset\\s*=\\s*[\"']?([a-zA-Z0-9_\\-]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern RE_FB2_BINARY = Pattern.compile(
+            "(?is)<binary\\b[^>]*>[\\s\\S]*?</binary>");
+    private static final Pattern RE_FB2_BODY = Pattern.compile(
+            "(?is)<body\\b[^>]*>([\\s\\S]*?)</body>");
+    private static final Pattern RE_FB2_TITLE = Pattern.compile(
+            "(?is)<book-title\\b[^>]*>([\\s\\S]*?)</book-title>");
+    /** FB2 body 内的块级记号：section 起止（定层级）/ title（章节标题）/ 段落类元素 / empty-line */
+    private static final Pattern RE_FB2_TOKEN = Pattern.compile(
+            "(?is)</?section\\b[^>]*>|<title\\b[^>]*>([\\s\\S]*?)</title>"
+                    + "|<(cite|epigraph|annotation|subtitle|v|p|text-author)\\b[^>]*>([\\s\\S]*?)</\\2>"
+                    + "|<empty-line\\b[^>]*/?>");
+    private static final Pattern RE_FB2_PARA = Pattern.compile(
+            "(?is)<p\\b[^>]*>([\\s\\S]*?)</p>");
+    private static final Pattern RE_ODT_PARA = Pattern.compile(
+            "(?is)<text:(h|p)\\b([^>]*)>([\\s\\S]*?)</text:\\1>");
+    private static final Pattern RE_ODT_TITLE = Pattern.compile(
+            "(?is)<dc:title\\b[^>]*>([\\s\\S]*?)</dc:title>");
+    private static final Pattern RE_ODT_OUTLINE = Pattern.compile(
+            "text:outline-level\\s*=\\s*[\"'](\\d+)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern RE_MD_HEADING = Pattern.compile(
+            "(?m)^(#{1,6})[ \\t]+(.+?)[ \\t]*#*[ \\t]*$");
+    private static final Pattern RE_MD_QUOTE = Pattern.compile("(?m)^\\s{0,3}>\\s?");
+    private static final Pattern RE_MD_LIST = Pattern.compile(
+            "(?m)^\\s{0,3}(?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX]\\]\\s+)?");
+    private static final Pattern RE_MD_HR = Pattern.compile("(?m)^\\s{0,3}(?:[-*_]\\s*){3,}$");
+    private static final Pattern RE_MD_FENCE = Pattern.compile("(?m)^\\s{0,3}(?:```|~~~).*$");
+    private static final Pattern RE_MD_IMAGE = Pattern.compile("!\\[([^\\]]*)\\]\\([^)]*\\)");
+    private static final Pattern RE_MD_LINK = Pattern.compile("\\[([^\\]]+)\\]\\([^)]*\\)");
+    private static final Pattern RE_MD_REF = Pattern.compile("(?m)^\\s{0,3}\\[[^\\]]+\\]:\\s*\\S+.*$");
+    private static final Pattern RE_MD_INLINE = Pattern.compile(
+            "(\\*{1,3}|_{1,3}|~~)(?=\\S)([\\s\\S]*?\\S)\\1|`([^`\\n]+)`"
+                    + "|<(https?://[^>\\s]+)>|\\\\([\\\\`*_{}\\[\\]()#+\\-.!>])");
+    private static final Pattern RE_MD_TABLE_SEP = Pattern.compile(
+            "(?m)^\\s*\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)*\\|?\\s*$");
 
     private BookParser() {
     }
@@ -103,8 +148,23 @@ public class BookParser {
         if ("docx".equals(ext)) {
             return parseDocx(file);
         }
-        if (MobiParser.isMobi(fileName)) {
+        if (isMobiBook(fileName)) {
             return parseMobi(file, fileName);
+        }
+        if ("fb2".equals(ext)) {
+            return parseFb2(file);
+        }
+        if ("html".equals(ext) || "htm".equals(ext) || "xhtml".equals(ext)) {
+            return parseHtml(file);
+        }
+        if ("rtf".equals(ext)) {
+            return parseRtf(file);
+        }
+        if ("odt".equals(ext)) {
+            return parseOdt(file);
+        }
+        if ("md".equals(ext) || "markdown".equals(ext)) {
+            return parseMarkdown(file);
         }
         return null;
     }
@@ -120,12 +180,28 @@ public class BookParser {
     /** 是否为本解析器支持的压缩包格式 */
     public static boolean isZipBook(String fileName) {
         String ext = extOf(fileName);
-        return "epub".equals(ext) || "docx".equals(ext);
+        return "epub".equals(ext) || "docx".equals(ext) || "odt".equals(ext);
     }
 
     /** 是否为 MOBI 系（PDB 容器）格式 */
     public static boolean isMobiBook(String fileName) {
         return MobiParser.isMobi(fileName);
+    }
+
+    /**
+     * 是否为 BookParser 专属的文本类格式（FB2 / HTML / RTF / Markdown）。
+     * 这些不走 TXT 的「整文件当正文」路径，否则标签和控制字会原样进阅读页。
+     */
+    public static boolean isMarkupBook(String fileName) {
+        String ext = extOf(fileName);
+        return "fb2".equals(ext) || "html".equals(ext) || "htm".equals(ext)
+                || "xhtml".equals(ext) || "rtf".equals(ext)
+                || "md".equals(ext) || "markdown".equals(ext);
+    }
+
+    /** 是否应交给 BookParser 解析（压缩包 + MOBI + 标记类文本） */
+    public static boolean isStructuredBook(String fileName) {
+        return isZipBook(fileName) || isMobiBook(fileName) || isMarkupBook(fileName);
     }
 
     private static Parsed parseMobi(File file, String fileName) {
@@ -416,6 +492,324 @@ public class BookParser {
         } catch (IOException e) {
             throw new IllegalStateException("DOCX 解析失败", e);
         }
+    }
+
+    /**
+     * FB2（FictionBook）：XML，正文在 body/section 里，<title> 是章节标题，
+     * <binary> 是 base64 图片直接丢掉；书名取 description 里的 <book-title>。
+     */
+    private static Parsed parseFb2(File file) {
+        try {
+            String xml = decodeXml(FileIo.readAllBytes(file));
+            xml = RE_XML_HEAD.matcher(xml).replaceFirst("");
+            String title = "";
+            Matcher titleMatcher = RE_FB2_TITLE.matcher(xml);
+            if (titleMatcher.find()) {
+                title = plainText(titleMatcher.group(1));
+            }
+            String bodyXml = RE_FB2_BINARY.matcher(xml).replaceAll("");
+            StringBuilder buf = new StringBuilder(bodyXml.length() / 2);
+            List<Heading> headings = new ArrayList<>();
+            Matcher bodyMatcher = RE_FB2_BODY.matcher(bodyXml);
+            while (bodyMatcher.find()) {
+                appendFb2Body(bodyMatcher.group(1), buf, headings);
+            }
+            return finish(buf.toString(), title, headings);
+        } catch (IOException e) {
+            throw new IllegalStateException("FB2 解析失败", e);
+        }
+    }
+
+    private static void appendFb2Body(String body, StringBuilder buf, List<Heading> headings) {
+        Matcher matcher = RE_FB2_TOKEN.matcher(body);
+        int depth = 0;
+        while (matcher.find()) {
+            String token = matcher.group();
+            if (token.startsWith("<section")) {
+                depth++;
+                continue;
+            }
+            if (token.startsWith("</section")) {
+                depth = Math.max(0, depth - 1);
+                continue;
+            }
+            if (matcher.group(1) != null) {
+                String heading = fb2Plain(matcher.group(1));
+                if (heading.isEmpty()) {
+                    continue;
+                }
+                int level = Math.min(MAX_LEVEL, Math.max(1, depth));
+                if (heading.length() <= MAX_HEADING_LEN) {
+                    headings.add(new Heading(heading, buf.length(), level));
+                }
+                buf.append(heading).append('\n');
+                continue;
+            }
+            if (matcher.group(2) != null) {
+                String tag = matcher.group(2).toLowerCase(java.util.Locale.ROOT);
+                String inner = matcher.group(3);
+                if ("cite".equals(tag) || "epigraph".equals(tag) || "annotation".equals(tag)) {
+                    // 这几种里面常套 <p>，逐段拆开，别糊成一行
+                    Matcher innerMatcher = RE_FB2_PARA.matcher(inner);
+                    boolean any = false;
+                    while (innerMatcher.find()) {
+                        any = true;
+                        appendPara(buf, fb2Plain(innerMatcher.group(1)));
+                    }
+                    if (!any) {
+                        appendPara(buf, fb2Plain(inner));
+                    }
+                } else {
+                    appendPara(buf, fb2Plain(inner));
+                }
+                continue;
+            }
+            buf.append('\n');
+        }
+    }
+
+    private static void appendPara(StringBuilder buf, String line) {
+        buf.append(line).append('\n');
+    }
+
+    /** FB2 片段转纯文本：去标签、解实体、压空白（<title> 里多个 <p> 合成一行） */
+    private static String fb2Plain(String html) {
+        if (html == null || html.isEmpty()) {
+            return "";
+        }
+        String out = decodeEntities(RE_TAG.matcher(html).replaceAll(""));
+        return out.replaceAll("\\s+", " ").trim();
+    }
+
+    /** HTML / XHTML：复用 htmlToText，书名取 <title>，章节取 h1~h3 */
+    private static Parsed parseHtml(File file) {
+        try {
+            String html = decodeHtml(FileIo.readAllBytes(file));
+            String title = "";
+            Matcher titleMatcher = RE_HTML_TITLE.matcher(html);
+            if (titleMatcher.find()) {
+                title = plainText(titleMatcher.group(1));
+            }
+            String text = htmlToText(html);
+            List<Heading> headings = new ArrayList<>();
+            Matcher headingMatcher = RE_HEADING.matcher(html);
+            int from = 0;
+            while (headingMatcher.find()) {
+                String heading = plainText(headingMatcher.group(2));
+                if (heading.isEmpty() || heading.length() > MAX_HEADING_LEN) {
+                    continue;
+                }
+                // htmlToText 会改空白和换行，偏移不能靠累加，直接在成品正文里按顺序找
+                int at = text.indexOf(heading, from);
+                if (at < 0) {
+                    continue;
+                }
+                headings.add(new Heading(heading, at, Integer.parseInt(headingMatcher.group(1))));
+                from = at + heading.length();
+            }
+            return finish(text, title, headings);
+        } catch (IOException e) {
+            throw new IllegalStateException("HTML 解析失败", e);
+        }
+    }
+
+    /** RTF：控制字剥离，交给 RtfParser */
+    private static Parsed parseRtf(File file) {
+        try {
+            String rtf = TextDecoder.decode(FileIo.readAllBytes(file));
+            String text = RtfParser.toText(rtf);
+            return finish(text, RtfParser.title(rtf), new ArrayList<>());
+        } catch (IOException e) {
+            throw new IllegalStateException("RTF 解析失败", e);
+        }
+    }
+
+    /** ODT（OpenDocument）：zip 里的 content.xml，<text:h> 是标题、<text:p> 是段落，书名取 meta.xml 的 dc:title */
+    private static Parsed parseOdt(File file) {
+        try (ZipFile zip = new ZipFile(file)) {
+            Map<String, String> entries = readEntries(zip);
+            String content = entries.get("content.xml");
+            if (content == null) {
+                return new Parsed("", "", new ArrayList<>());
+            }
+            // 脚注里的 <text:p> 会把外层段落截断，先整块去掉
+            content = content.replaceAll("(?is)<text:note\\b[^>]*>[\\s\\S]*?</text:note>", "");
+            String title = "";
+            String meta = entries.get("meta.xml");
+            if (meta != null) {
+                Matcher titleMatcher = RE_ODT_TITLE.matcher(meta);
+                if (titleMatcher.find()) {
+                    title = decodeEntities(RE_TAG.matcher(titleMatcher.group(1)).replaceAll("")).trim();
+                }
+            }
+            StringBuilder buf = new StringBuilder(content.length() / 2);
+            List<Heading> headings = new ArrayList<>();
+            Matcher paraMatcher = RE_ODT_PARA.matcher(content);
+            while (paraMatcher.find()) {
+                boolean isHeading = "h".equalsIgnoreCase(paraMatcher.group(1));
+                String attrs = paraMatcher.group(2);
+                String line = odtText(paraMatcher.group(3));
+                if (isHeading) {
+                    if (line.isEmpty()) {
+                        continue;
+                    }
+                    int level = Math.min(MAX_LEVEL, Math.max(1, outlineLevel(attrs)));
+                    if (line.length() <= MAX_HEADING_LEN) {
+                        headings.add(new Heading(line, buf.length(), level));
+                    }
+                    buf.append(line).append('\n');
+                } else {
+                    buf.append(line).append('\n');
+                }
+            }
+            return finish(buf.toString(), title, headings);
+        } catch (IOException e) {
+            throw new IllegalStateException("ODT 解析失败", e);
+        }
+    }
+
+    private static String odtText(String inner) {
+        if (inner == null || inner.isEmpty()) {
+            return "";
+        }
+        String s = inner
+                .replaceAll("(?i)<text:line-break\\b[^>]*/?>", "\n")
+                .replaceAll("(?i)<text:tab\\b[^>]*/?>", "\t")
+                .replaceAll("(?i)<text:s\\b[^>]*/?>", " ")
+                .replaceAll("(?i)<text:soft-page-break\\b[^>]*/?>", "")
+                .replaceAll("(?is)<draw:frame\\b[^>]*>[\\s\\S]*?</draw:frame>", "");
+        s = decodeEntities(RE_TAG.matcher(s).replaceAll(""));
+        return s.replaceAll("[ \\t\\u00a0]+", " ")
+                .replaceAll(" ?\\n ?", "\n")
+                .trim();
+    }
+
+    private static int outlineLevel(String attrs) {
+        Matcher matcher = RE_ODT_OUTLINE.matcher(attrs == null ? "" : attrs);
+        if (!matcher.find()) {
+            return 1;
+        }
+        try {
+            return Integer.parseInt(matcher.group(1));
+        } catch (NumberFormatException e) {
+            return 1;
+        }
+    }
+
+    /** Markdown：逐行去标记，标题进 headings，其余当段落 */
+    private static Parsed parseMarkdown(File file) {
+        try {
+            String src = TextDecoder.decode(FileIo.readAllBytes(file));
+            StringBuilder buf = new StringBuilder(src.length());
+            List<Heading> headings = new ArrayList<>();
+            String title = "";
+            boolean inFence = false;
+            String[] lines = src.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+            for (String line : lines) {
+                if (RE_MD_FENCE.matcher(line).matches()) {
+                    inFence = !inFence;
+                    continue;
+                }
+                if (inFence) {
+                    buf.append(line).append('\n');
+                    continue;
+                }
+                if (RE_MD_HR.matcher(line).matches()) {
+                    continue;
+                }
+                Matcher headingMatcher = RE_MD_HEADING.matcher(line);
+                if (headingMatcher.matches()) {
+                    String heading = mdInline(headingMatcher.group(2));
+                    if (heading.isEmpty()) {
+                        continue;
+                    }
+                    int level = Math.min(MAX_LEVEL, headingMatcher.group(1).length());
+                    if (title.isEmpty() && headingMatcher.group(1).length() == 1) {
+                        title = heading;
+                    }
+                    if (heading.length() <= MAX_HEADING_LEN) {
+                        headings.add(new Heading(heading, buf.length(), level));
+                    }
+                    buf.append(heading).append('\n');
+                    continue;
+                }
+                if (RE_MD_REF.matcher(line).matches() || RE_MD_TABLE_SEP.matcher(line).matches()) {
+                    continue;
+                }
+                String s = RE_MD_QUOTE.matcher(line).replaceFirst("");
+                s = RE_MD_LIST.matcher(s).replaceFirst("");
+                s = mdInline(s);
+                if (s.isEmpty()) {
+                    buf.append('\n');
+                    continue;
+                }
+                buf.append(s).append('\n');
+            }
+            return finish(buf.toString(), title, headings);
+        } catch (IOException e) {
+            throw new IllegalStateException("Markdown 解析失败", e);
+        }
+    }
+
+    /** 行内标记：图片留 alt、链接留文字、去强调与反引号、还原转义 */
+    private static String mdInline(String line) {
+        if (line == null || line.isEmpty()) {
+            return "";
+        }
+        String s = RE_MD_IMAGE.matcher(line).replaceAll("$1");
+        s = RE_MD_LINK.matcher(s).replaceAll("$1");
+        Matcher matcher = RE_MD_INLINE.matcher(s);
+        StringBuilder out = new StringBuilder(s.length());
+        int last = 0;
+        while (matcher.find()) {
+            out.append(s, last, matcher.start());
+            if (matcher.group(2) != null) {
+                out.append(matcher.group(2));
+            } else if (matcher.group(3) != null) {
+                out.append(matcher.group(3));
+            } else if (matcher.group(4) != null) {
+                out.append(matcher.group(4));
+            } else if (matcher.group(5) != null) {
+                out.append(matcher.group(5));
+            }
+            last = matcher.end();
+        }
+        out.append(s, last, s.length());
+        return out.toString().trim();
+    }
+
+    /** 按 XML 声明里的 encoding 解码（windows-1251 这类），声明缺失或本机不认识时走通用探测 */
+    private static String decodeXml(byte[] bytes) {
+        String head = new String(bytes, 0, Math.min(bytes.length, 200), StandardCharsets.ISO_8859_1);
+        Matcher matcher = RE_XML_ENCODING.matcher(head);
+        if (matcher.find()) {
+            String name = matcher.group(1).trim();
+            if (!"utf-8".equalsIgnoreCase(name) && !"utf8".equalsIgnoreCase(name)) {
+                try {
+                    return new String(bytes, Charset.forName(name));
+                } catch (RuntimeException ignored) {
+                    // 不认识的编码名，退回通用探测
+                }
+            }
+        }
+        return TextDecoder.decode(bytes);
+    }
+
+    /** HTML 的 <meta charset> 同理，优先按声明的编码解 */
+    private static String decodeHtml(byte[] bytes) {
+        String head = new String(bytes, 0, Math.min(bytes.length, 1024), StandardCharsets.ISO_8859_1);
+        Matcher matcher = RE_HTML_META_CHARSET.matcher(head);
+        if (matcher.find()) {
+            String name = matcher.group(1).trim();
+            if (!"utf-8".equalsIgnoreCase(name) && !"utf8".equalsIgnoreCase(name)) {
+                try {
+                    return new String(bytes, Charset.forName(name));
+                } catch (RuntimeException ignored) {
+                    // 不认识的编码名，退回通用探测
+                }
+            }
+        }
+        return TextDecoder.decode(bytes);
     }
 
     private static Map<String, String> readEntries(ZipFile zip) throws IOException {

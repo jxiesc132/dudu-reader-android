@@ -30,6 +30,11 @@ public class ParseCheck {
         checkEpub2(new File(dir, "sample.epub"));
         checkEpub3(new File(dir, "sample3.epub"));
         checkDocx(new File(dir, "sample.docx"));
+        checkFb2(new File(dir, "sample.fb2"));
+        checkHtml(new File(dir, "sample.html"));
+        checkRtf(new File(dir, "sample.rtf"));
+        checkOdt(new File(dir, "sample.odt"));
+        checkMarkdown(new File(dir, "sample.md"));
 
         System.out.println("===== 多格式解析 通过 " + sPass + " / 失败 " + sFail + " =====");
         if (sFail > 0) {
@@ -111,5 +116,140 @@ public class ParseCheck {
         ok("DOCX 无内嵌目录时退回行首识别",
                 TextParser.parse(parsed.mText).size() >= 2,
                 String.valueOf(TextParser.parse(parsed.mText).size()));
+    }
+
+    private static void checkFb2(File file) {
+        ok("FB2 样本存在", file.isFile(), file.getPath());
+        BookParser.Parsed parsed = BookParser.parse(file, "sample.fb2");
+        ok("FB2 书名取 book-title", "雾港手记".equals(parsed.mTitle), parsed.mTitle);
+        ok("FB2 正文非空", !parsed.isEmpty(), String.valueOf(parsed.mText.length()));
+        ok("FB2 段落分行", parsed.mText.contains("港口在雾里只剩轮廓。")
+                && parsed.mText.contains("潮水退去，滩上留下贝壳。"), parsed.mText);
+        ok("FB2 去标签与实体", !parsed.mText.contains("<") && !parsed.mText.contains("&"),
+                parsed.mText);
+        ok("FB2 丢掉 base64 图片", !parsed.mText.contains("AAAAQkJCQ0ND"), parsed.mText);
+        ok("FB2 章节标题 2 条", parsed.mHeadings.size() == 2,
+                String.valueOf(parsed.mHeadings.size()));
+        if (parsed.mHeadings.size() == 2) {
+            ok("FB2 章节标题正确",
+                    "第一章 起雾".equals(parsed.mHeadings.get(0).mTitle)
+                            && "第二章 退潮".equals(parsed.mHeadings.get(1).mTitle),
+                    parsed.mHeadings.get(0).mTitle);
+            ok("FB2 章节偏移递增",
+                    parsed.mHeadings.get(0).mCharOffset < parsed.mHeadings.get(1).mCharOffset,
+                    parsed.mHeadings.get(0).mCharOffset + "/" + parsed.mHeadings.get(1).mCharOffset);
+        }
+        ok("FB2 解析不抛异常", true);
+    }
+
+    private static void checkHtml(File file) {
+        ok("HTML 样本存在", file.isFile(), file.getPath());
+        BookParser.Parsed parsed = BookParser.parse(file, "sample.html");
+        ok("HTML 书名取 title", "灯下漫笔".equals(parsed.mTitle), parsed.mTitle);
+        ok("HTML 正文非空", !parsed.isEmpty(), String.valueOf(parsed.mText.length()));
+        ok("HTML head / script / style 不进正文",
+                !parsed.mText.contains("<title>") && !parsed.mText.contains("不该出现")
+                        && !parsed.mText.contains("color:red"), parsed.mText);
+        ok("HTML 去标签并解实体",
+                parsed.mText.contains("窗外下着细雨，灯影在纸上摇晃。")
+                        && parsed.mText.contains("他说：\"夜还长。\"")
+                        && parsed.mText.contains("中间歇一会儿"),
+                parsed.mText);
+        ok("HTML br 变换行", parsed.mText.contains("摇晃。\n远处传来更声。"), parsed.mText);
+        ok("HTML 章节标题 2 条", parsed.mHeadings.size() == 2,
+                String.valueOf(parsed.mHeadings.size()));
+        if (parsed.mHeadings.size() == 2) {
+            ok("HTML 章节标题正确",
+                    "第一章 灯下".equals(parsed.mHeadings.get(0).mTitle)
+                            && "第二章 夜读".equals(parsed.mHeadings.get(1).mTitle),
+                    parsed.mHeadings.get(0).mTitle);
+            ok("HTML 章节偏移指向标题所在位置",
+                    parsed.mText.startsWith("第一章 灯下",
+                            parsed.mHeadings.get(0).mCharOffset)
+                            && parsed.mText.startsWith("第二章 夜读",
+                            parsed.mHeadings.get(1).mCharOffset),
+                    parsed.mHeadings.get(0).mCharOffset + "/" + parsed.mHeadings.get(1).mCharOffset);
+        }
+    }
+
+    private static void checkRtf(File file) {
+        ok("RTF 样本存在", file.isFile(), file.getPath());
+        BookParser.Parsed parsed = BookParser.parse(file, "sample.rtf");
+        ok("RTF 书名取 title 组", "灯下漫笔".equals(parsed.mTitle), parsed.mTitle);
+        ok("RTF 正文非空", !parsed.isEmpty(), String.valueOf(parsed.mText.length()));
+        ok("RTF Unicode 转义还原成中文",
+                parsed.mText.contains("窗外下着细雨，灯影在纸上摇晃。")
+                        && parsed.mText.contains("书页翻动，像风穿过竹林。"), parsed.mText);
+        ok("RTF 按 ansicpg 解单字节（GBK）", parsed.mText.contains("他说：中文 也能解。"),
+                parsed.mText);
+        ok("RTF 无控制字残留", !parsed.mText.contains("\\") && !parsed.mText.contains("fonttbl")
+                && !parsed.mText.contains("pict") && !parsed.mText.contains("89504e47"),
+                parsed.mText);
+        ok("RTF 段落分开", parsed.mText.contains("第一章 灯下\n")
+                && parsed.mText.contains("第二章 夜读\n"), parsed.mText.replace("\n", "\\n"));
+        ok("RTF 无内嵌目录时退回行首识别",
+                TextParser.parse(parsed.mText).size() >= 2,
+                String.valueOf(TextParser.parse(parsed.mText).size()));
+    }
+
+    private static void checkOdt(File file) {
+        ok("ODT 样本存在", file.isFile(), file.getPath());
+        BookParser.Parsed parsed = BookParser.parse(file, "sample.odt");
+        ok("ODT 书名取 dc:title", "山行记".equals(parsed.mTitle), parsed.mTitle);
+        ok("ODT 正文非空", !parsed.isEmpty(), String.valueOf(parsed.mText.length()));
+        ok("ODT 段落分行", parsed.mText.contains("清晨的露水打湿了鞋面。")
+                && parsed.mText.contains("溪水很清。"), parsed.mText);
+        ok("ODT span / s / line-break 处理",
+                parsed.mText.contains("他停下脚步 看了看天色\n继续走。"), parsed.mText);
+        ok("ODT 脚注不进正文", !parsed.mText.contains("这是脚注"), parsed.mText);
+        ok("ODT 无 XML 残留", !parsed.mText.contains("<text:") && !parsed.mText.contains("office:"),
+                parsed.mText);
+        ok("ODT 章节标题 2 条", parsed.mHeadings.size() == 2,
+                String.valueOf(parsed.mHeadings.size()));
+        if (parsed.mHeadings.size() == 2) {
+            ok("ODT 章节标题正确",
+                    "第一章 山行".equals(parsed.mHeadings.get(0).mTitle)
+                            && "第二节 溪边".equals(parsed.mHeadings.get(1).mTitle),
+                    parsed.mHeadings.get(0).mTitle);
+            ok("ODT 章节偏移指向标题所在位置",
+                    parsed.mText.startsWith("第一章 山行", parsed.mHeadings.get(0).mCharOffset)
+                            && parsed.mText.startsWith("第二节 溪边",
+                            parsed.mHeadings.get(1).mCharOffset),
+                    parsed.mHeadings.get(0).mCharOffset + "/" + parsed.mHeadings.get(1).mCharOffset);
+        }
+    }
+
+    private static void checkMarkdown(File file) {
+        ok("Markdown 样本存在", file.isFile(), file.getPath());
+        BookParser.Parsed parsed = BookParser.parse(file, "sample.md");
+        ok("Markdown 书名取首个一级标题", "星夜札记".equals(parsed.mTitle), parsed.mTitle);
+        ok("Markdown 正文非空", !parsed.isEmpty(), String.valueOf(parsed.mText.length()));
+        ok("Markdown 去标题井号", parsed.mText.contains("第一节 观星\n")
+                && !parsed.mText.contains("#"), parsed.mText);
+        ok("Markdown 去强调与反引号",
+                parsed.mText.contains("风很凉，星星很亮。") && parsed.mText.contains("code 样式"),
+                parsed.mText);
+        ok("Markdown 去列表 / 引用 / 分隔线标记",
+                parsed.mText.contains("第一颗星") && parsed.mText.contains("引用一句：天上有星。")
+                        && !parsed.mText.contains("---"), parsed.mText);
+        ok("Markdown 链接留文字、图片留 alt",
+                parsed.mText.contains("官网 和 插图 都只是文字。")
+                        && !parsed.mText.contains("https://example.com"), parsed.mText);
+        ok("Markdown 代码块内容保留", parsed.mText.contains("let x = 1;"), parsed.mText);
+        ok("Markdown 章节标题 3 条", parsed.mHeadings.size() == 3,
+                String.valueOf(parsed.mHeadings.size()));
+        if (parsed.mHeadings.size() == 3) {
+            ok("Markdown 章节标题正确",
+                    "星夜札记".equals(parsed.mHeadings.get(0).mTitle)
+                            && "第一节 观星".equals(parsed.mHeadings.get(1).mTitle)
+                            && "小标题".equals(parsed.mHeadings.get(2).mTitle),
+                    parsed.mHeadings.get(0).mTitle);
+            ok("Markdown 章节偏移递增",
+                    parsed.mHeadings.get(0).mCharOffset < parsed.mHeadings.get(1).mCharOffset
+                            && parsed.mHeadings.get(1).mCharOffset
+                            < parsed.mHeadings.get(2).mCharOffset,
+                    parsed.mHeadings.get(0).mCharOffset + "/"
+                            + parsed.mHeadings.get(1).mCharOffset);
+        }
     }
 }

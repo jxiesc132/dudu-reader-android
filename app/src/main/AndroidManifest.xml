@@ -33,6 +33,29 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 从文件管理器 / 其他 App「用其他应用打开」导入书籍。
+                 FB2 等格式系统没注册 MIME，被识别成 application/octet-stream，
+                 在系统文件选择器里选不到，只能走这条入口；进 App 后按扩展名分派。
+                 只列电子书相关的 MIME（含 octet-stream 兜底），不抢图片 / 视频的打开方式。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/xhtml+xml" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/x-fictionbook+xml" />
+                <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/x-mobipocket-ebook" />
+                <data android:mimeType="application/vnd.amazon.ebook" />
+                <data android:mimeType="application/vnd.oasis.opendocument.text" />
+                <data android:mimeType="application/rtf" />
+                <data android:mimeType="text/rtf" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="text/markdown" />
+            </intent-filter>
         </activity>
 
         <activity

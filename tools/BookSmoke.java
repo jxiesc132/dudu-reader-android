@@ -64,7 +64,7 @@ public class BookSmoke {
         try {
             String text;
             List<Chapter> chapters;
-            if (BookParser.isZipBook(name) || BookParser.isMobiBook(name)) {
+            if (BookParser.isStructuredBook(name)) {
                 BookParser.Parsed parsed = BookParser.parse(file, name);
                 if (parsed == null || parsed.isEmpty()) {
                     throw new IllegalStateException("解析为空");

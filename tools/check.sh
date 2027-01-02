@@ -61,6 +61,7 @@ javac -encoding UTF-8 -d build/classes \
   app/src/main/java/com/dudu/reader/service/MobiParser.java \
   app/src/main/java/com/dudu/reader/service/MobiPdb.java \
   app/src/main/java/com/dudu/reader/service/MobiText.java \
+  app/src/main/java/com/dudu/reader/service/RtfParser.java \
   app/src/main/java/com/dudu/reader/service/RubyLine.java \
   app/src/main/java/com/dudu/reader/service/TextDecoder.java \
   app/src/main/java/com/dudu/reader/service/TextParser.java \

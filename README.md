@@ -2,9 +2,35 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.9.6 正式版，2027-01-01）
+## 当前状态（v1.9.7 正式版，2027-01-02）
 
-`bash tools/check.sh` 全绿（10 套 / 2816 条 + PdfCheck 24 条 + FrameCheck 109 条，失败 0）。v1.9.6 把所有按钮统一成截图里的「浅底 + 描边 + 深色字」胶囊（`PillButton` 的强调态只换强调色描边、不再深底浅字），并把 PDF 阅读页顶栏改回单行：4 个按钮比截图高 20%（Leaf3 上 34px）、窄屏放不下时由 `FlowBarLayout` 自动折成两行；其余同 v1.9.5。
+`bash tools/check.sh` 全绿（10 套 / 2864 条 + PdfCheck 24 条 + FrameCheck 109 条，失败 0）。v1.9.7 给 `BookParser` 新增 5 种电子书格式：**FB2（FictionBook）、HTML（htm / xhtml）、RTF、ODT（OpenDocument）、Markdown（md / markdown）**，并给书架加了「用其他应用打开」的 `ACTION_VIEW` 入口（FB2 系统识别成 `application/octet-stream`，在系统文件选择器里选不到）；其余同 v1.9.6。
+
+### v1.9.7 变更（2027-01-02）
+
+- **起因**：用户「先做 FB2、HTML、RTF、ODT、Markdown 这五个」
+- **`service/BookParser.java`**：
+  - `parse(...)` 分派新增 `fb2`→`parseFb2`、`html/htm/xhtml`→`parseHtml`、`rtf`→`parseRtf`、`odt`→`parseOdt`、`md/markdown`→`parseMarkdown`
+  - 新增 `isMarkupBook(name)`（fb2 / html / htm / xhtml / rtf / md / markdown）与 `isStructuredBook(name)`（`isZipBook || isMobiBook || isMarkupBook`）；`isZipBook` 加 `odt`
+  - `parseFb2`：`<binary>` 整块去掉；`<body>` 里按 `section` 深度定标题层级、`<title>` 作章节标题（多个 `<p>` 合一行）、`<p>/<v>/<subtitle>/<cite>/<epigraph>/<text-author>/<annotation>` 各自成段（`cite/epigraph/annotation` 里套的 `<p>` 逐个拆开）、`<empty-line>` 空行；书名取 `<book-title>`；`decodeXml` 按 XML 声明 `encoding` 解码（非 UTF-8 时 `Charset.forName`，失败退回 `TextDecoder`）
+  - `parseHtml`：`<title>` 作书名、复用 `htmlToText` 出正文、`<h1>~<h3>` 在成品正文里 `indexOf` 定位出章节偏移（不累加偏移，因为 `htmlToText` 会改空白）；`decodeHtml` 按 `<meta charset>` 解码
+  - `parseRtf`：交给新增的 `service/RtfParser.java`
+  - `parseOdt`：读 `content.xml`，`<text:h>` 标题（`text:outline-level` 定层级，默认 1）、`<text:p>` 段落；`<text:note>` 脚注整块去掉；`<text:s/>` 空格、`<text:line-break/>` 换行、`<text:tab/>` 制表、`<draw:frame>` 去掉；书名取 `meta.xml` 的 `<dc:title>`
+  - `parseMarkdown`：逐行处理——围栏代码块（```` ``` ```` / `~~~`）原样保留、`#` 标题进 headings（首个 `#` 级标题同时作书名，同级的后续标题仍进目录）、`---` 分隔线与 `[x]: url` 引用定义去掉、`>` 引用与 `-/*/+`/`1.` 列表符号去掉、图片留 alt、链接留文字、`**bold**`/`*em*`/`~~del~~`/`` `code` `` 去标记、`\` 转义还原
+- **新增 `service/RtfParser.java`**（纯 Java，可进自检）：`toText(rtf)` 用组栈（`{` / `}`）解析，支持 `\uN?`（负数按 16 位补码）、`\'hh` 单字节（攒成字节流后按 `\ansicpg` 代码页整段解，GBK / Big5 多字节才对）、`\par/\line/\sect/\page` 换行、`\tab`、`\emdash`/`\endash`/`\lquote`/`\rquote`/`\ldblquote`/`\rdblquote`/`\bullet`；`\fonttbl`/`\colortbl`/`\stylesheet`/`\info`/`\pict`/`\object`/`\header`/`\footer`/`\footnote`/`\listtable`/`\rsidtbl` 等目标组与 `{\*...}` 整组跳过；`title(rtf)` 取 `{\title ...}` 组作书名
+- **`ui/ShelfActivity.java`**：`parseFile` 的分派条件 `isZipBook || isMobiBook` → `isStructuredBook`；导入 MIME 数组补 `application/x-fictionbook+xml`、`text/html`、`application/rtf`、`text/rtf`、`application/vnd.oasis.opendocument.text`、`text/markdown`、`application/octet-stream`；新增 `handleOpenIntent` + `onNewIntent`（`ACTION_VIEW` 进来的文件直接 `importBook`，`mLastOpenUri` 去重）
+- **`AndroidManifest.xml`**：`ShelfActivity` 加 `VIEW` intent-filter（`content` / `file` scheme，`text/plain`、`application/xhtml+xml`、`application/octet-stream`、`application/x-fictionbook+xml`、`application/epub+zip`、`application/pdf`、`application/x-mobipocket-ebook`、`application/vnd.amazon.ebook`、`application/vnd.oasis.opendocument.text`、`application/rtf`、`text/rtf`、`text/html`、`text/markdown`）
+- **`tools/BookBatch.java` / `BookDiff.java` / `BookSmoke.java`**：分派判断同步改 `isStructuredBook`
+- **`tools/make-samples.js`**：新增 `sample.fb2`（2 section + epigraph + binary 图片）、`sample.html`（title + style/script 要丢 + `<br>` + 实体）、`sample.rtf`（`\uN?` 中文 + `\'hh` GBK 字节 + `\pict`）、`sample.odt`（`text:h`/`text:p` + span + line-break + 脚注）、`sample.md`（标题 / 强调 / 列表 / 引用 / 链接 / 图片 / 代码块）
+- **`tools/ParseCheck.java`**：新增 `checkFb2` 9 条、`checkHtml` 9 条、`checkRtf` 8 条、`checkOdt` 9 条、`checkMarkdown` 10 条，24 → **72** 条，全绿
+- **`tools/check.sh`**：编译清单加 `RtfParser.java`
+- **HONOR 300 Pro 真机（`AB8DUT4B20000347`，Android 17 / SDK 37，1224×2700）v1.9.7 验证**（旧版 v1.9.6 覆盖装 v1.9.7，versionCode 26 → 27）：
+  - 系统文件选择器导入 4 种：`灯下漫笔.html` → 书架「2 章 · 0.0% · HTML」；`夜读笔记.rtf` → 「2 章 · 0.0% · RTF」，阅读页正文「第一章 灯下 / 窗外下着细雨，灯影在纸上摇晃。/ 他说：中文 也能解。/ 第二章 夜读 / 书页翻动，像风穿过竹林。」（`\'d6\'d0\'ce\'c4` 正确解成「中文」、`\pict` 没漏出）；`山行记.odt` → 「2 章 · 0.0% · ODT」；`星夜札记.md` → 「2 章 · 5.8% · MD」
+  - **FB2 坑**：荣耀系统把 `.fb2` 识别成 `application/octet-stream`，DocumentsUI 的「最近 / 文档」视图都不列它（即使显式传 `application/octet-stream` 也显示「无任何文件」）→ 加 `ACTION_VIEW` 入口后用 `am start -a android.intent.action.VIEW -d 'content://com.android.externalstorage.documents/document/primary%3ADocuments%2F雾港手记.fb2' -t application/octet-stream --grant-read-uri-permission -n com.dudu.reader/.ui.ShelfActivity` 打开成功 → 直接进 `ReaderActivity`，正文「第一章 起雾 / 海雾来时，钟声也哑了。/ 港口在雾里只剩轮廓。/ 灯塔的光转了一圈又一圈。」；回书架显示「2 章 · 0.0% · FB2」
+  - 测完删 `/sdcard/ui.xml`、`/sdcard/Documents/测试.xyz`；5 本测试书留在书架（灯下漫笔 / 夜读笔记 / 山行记 / 星夜札记 / 雾港手记）
+- **未验证**：Leaf3、小米平板 6 Max 14 离线未装 v1.9.7；FB2 在系统文件选择器里仍选不到（只能走「用其他应用打开」）
+- **坑**：Java 注释里出现 `\u` 会被编译器当 Unicode 转义报「非法的 Unicode 转义」→ 注释里改写「反斜杠 u」；`text:(h|p)` 正则要写成 `([^>]*)>([\s\S]*?)` 三个组（组 1 标签、组 2 属性、组 3 内容）；RTF 的 `\'hh` 不能一个字节一个字节解（GBK 是双字节）→ 攒 `ByteArrayOutputStream` 后整段 `new String(bytes, charset)`
+- **版本**：`versionCode 27` / `versionName 1.9.7`，release 包 42,834,712 B，md5 `dd6063e3f9cad9b76d1c0b94d2624d3e`，sha256 `a86511d69f5cd57714c6bfe927c85a59e78f551b4c99c74057e58b0d0adf4bea`
 
 ### v1.9.6 变更（2027-01-01）
 

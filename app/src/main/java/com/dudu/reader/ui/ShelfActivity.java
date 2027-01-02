@@ -91,6 +91,8 @@ public class ShelfActivity extends AppCompatActivity {
     private UpdatePrompt mUpdatePrompt;
     /** 是否正在导入，导入期间禁用导入按钮 */
     private boolean mIsImporting = false;
+    /** 上次从外部 intent 处理过的 uri，避免重复导入 */
+    private String mLastOpenUri = "";
     /** 书架读写锁：导入线程与主线程刷新互斥 */
     private final Object mBookLock = new Object();
     /** 最近一次从 BookService 取回的全部书目（已按最近活动排序），筛选只在这个列表上过滤 */
@@ -132,7 +134,11 @@ public class ShelfActivity extends AppCompatActivity {
         mImportBtn.setOnClickListener(v -> mOpenFile.launch(new String[]{
                 "text/plain", "application/epub+zip", "application/pdf",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                "application/x-mobipocket-ebook", "application/vnd.amazon.ebook", "*/*"}));
+                "application/x-mobipocket-ebook", "application/vnd.amazon.ebook",
+                "application/x-fictionbook+xml", "text/html", "application/rtf", "text/rtf",
+                "application/vnd.oasis.opendocument.text", "text/markdown",
+                // FB2 系统没注册 MIME，扫描结果是 application/octet-stream，不加这条在选择器里看不到
+                "application/octet-stream", "*/*"}));
         mAboutBtn.setOnClickListener(v -> showAboutDialog());
         mSearchInput.addTextChangedListener(new TextWatcher() {
             @Override
@@ -157,6 +163,39 @@ public class ShelfActivity extends AppCompatActivity {
         mUpdatePrompt = new UpdatePrompt(this);
         refresh();
         mUpdatePrompt.checkOnStart();
+        handleOpenIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOpenIntent(intent);
+    }
+
+    /**
+     * 从文件管理器或其他 App「用其他应用打开」进来的文件：直接走导入。
+     * 系统文件选择器只认已注册的 MIME，像 .fb2 这类被识别成 application/octet-stream 的
+     * 文件在选择器里根本看不到，只能靠这条入口。
+     */
+    private void handleOpenIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        if (!Intent.ACTION_VIEW.equals(intent.getAction())) {
+            return;
+        }
+        Uri uri = intent.getData();
+        if (uri == null) {
+            return;
+        }
+        // 同一个 uri 只处理一次，避免 onResume 反复触发
+        String last = mLastOpenUri;
+        mLastOpenUri = uri.toString();
+        if (mLastOpenUri.equals(last)) {
+            return;
+        }
+        importBook(uri);
     }
 
     @Override
@@ -600,9 +639,9 @@ public class ShelfActivity extends AppCompatActivity {
         return temp;
     }
 
-    /** 按扩展名分派：EPUB / DOCX / MOBI 走 BookParser，其余按纯文本解码 */
+    /** 按扩展名分派：EPUB / DOCX / ODT / MOBI / FB2 / HTML / RTF / Markdown 走 BookParser，其余按纯文本解码 */
     private Imported parseFile(String name, File file) throws IOException {
-        if (BookParser.isZipBook(name) || BookParser.isMobiBook(name)) {
+        if (BookParser.isStructuredBook(name)) {
             BookParser.Parsed parsed = BookParser.parse(file, name);
             if (parsed == null || parsed.isEmpty()) {
                 throw new IllegalStateException("这本 " + BookParser.extOf(name)
