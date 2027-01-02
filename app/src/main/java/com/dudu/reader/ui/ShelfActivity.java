@@ -40,6 +40,7 @@ import com.dudu.reader.service.Chapter;
 import com.dudu.reader.service.ChapterBuilder;
 import com.dudu.reader.service.ChapterResolver;
 import com.dudu.reader.service.ComicDoc;
+import com.dudu.reader.service.DjvuDoc;
 import com.dudu.reader.service.PdfDoc;
 import com.dudu.reader.service.PdfPageRenderer;
 import com.dudu.reader.service.TextDecoder;
@@ -75,6 +76,7 @@ public class ShelfActivity extends AppCompatActivity {
             + "· Apache Commons Compress（Apache-2.0）\n"
             + "· junrar（UnRar License）\n"
             + "· SLF4J（MIT）\n"
+            + "· go-djvu（MIT）\n"
             + "· AndroidX / Material Components（Apache-2.0）";
 
     private BookService mBookService;
@@ -96,6 +98,10 @@ public class ShelfActivity extends AppCompatActivity {
     private boolean mIsImporting = false;
     /** 上次从外部 intent 处理过的 uri，避免重复导入 */
     private String mLastOpenUri = "";
+    /** 上次处理外部 intent 的时间（elapsedRealtime），用于短时间内重复投递去抖 */
+    private long mLastOpenAt = 0;
+    /** 导入进行中又收到的外部 intent：排一个，当前导入结束后接着导 */
+    private Uri mPendingUri;
     /** 书架读写锁：导入线程与主线程刷新互斥 */
     private final Object mBookLock = new Object();
     /** 最近一次从 BookService 取回的全部书目（已按最近活动排序），筛选只在这个列表上过滤 */
@@ -143,6 +149,9 @@ public class ShelfActivity extends AppCompatActivity {
                 // CBZ / CBR 漫画压缩包：各家文件管理器给的 MIME 不统一，常见几种都列上
                 "application/vnd.comicbook+zip", "application/vnd.comicbook-rar",
                 "application/x-cbz", "application/x-cbr", "application/x-comicbook",
+                "application/zip", "application/x-rar-compressed", "application/vnd.rar",
+                // DjVu：系统 MIME 常见 image/vnd.djvu，也有报 x-djvu 的
+                "image/vnd.djvu", "image/x-djvu", "application/x-djvu", "application/vnd.djvu",
                 // FB2 系统没注册 MIME，扫描结果是 application/octet-stream，不加这条在选择器里看不到
                 "application/octet-stream", "*/*"}));
         mAboutBtn.setOnClickListener(v -> showAboutDialog());
@@ -176,32 +185,74 @@ public class ShelfActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        Log.d(TAG, "onNewIntent: " + intent);
         handleOpenIntent(intent);
     }
 
     /**
-     * 从文件管理器或其他 App「用其他应用打开」进来的文件：直接走导入。
-     * 系统文件选择器只认已注册的 MIME，像 .fb2 这类被识别成 application/octet-stream 的
+     * 从文件管理器、微信或其他 App「用其他应用打开 / 发送到其他应用」进来的文件：直接走导入。
+     * 系统文件选择器只认已注册的 MIME，像 .fb2、.djvu 这类被识别成 application/octet-stream 的
      * 文件在选择器里根本看不到，只能靠这条入口。
+     *
+     * <p>微信「用其他应用打开」走 ACTION_VIEW + data（content://com.tencent.mm.external.fileprovider/...），
+     * 「发送到其他应用」走 ACTION_SEND + EXTRA_STREAM；两种都接。</p>
      */
     private void handleOpenIntent(Intent intent) {
         if (intent == null) {
             return;
         }
-        if (!Intent.ACTION_VIEW.equals(intent.getAction())) {
-            return;
+        Uri uri = null;
+        String action = intent.getAction();
+        if (Intent.ACTION_VIEW.equals(action)) {
+            uri = intent.getData();
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            uri = streamOf(intent);
         }
-        Uri uri = intent.getData();
         if (uri == null) {
+            Log.d(TAG, "open intent: no uri, action=" + action);
             return;
         }
-        // 同一个 uri 只处理一次，避免 onResume 反复触发
-        String last = mLastOpenUri;
+        // 同一次点击可能被连续投递两次（onCreate + onNewIntent）：短时间内同一个 uri 只处理一次；
+        // 隔一会儿再从微信点同一个文件，照常走（已在书架上会直接打开，不会重复导入）
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (uri.toString().equals(mLastOpenUri) && now - mLastOpenAt < 1500) {
+            Log.d(TAG, "open intent: debounced " + uri);
+            return;
+        }
+        Log.d(TAG, "open intent: " + action + " " + uri);
         mLastOpenUri = uri.toString();
-        if (mLastOpenUri.equals(last)) {
-            return;
-        }
+        mLastOpenAt = now;
         importBook(uri);
+    }
+
+    /** 取 ACTION_SEND 的 EXTRA_STREAM：多数 App 给 Uri，个别给 ArrayList&lt;Uri&gt;；有的只放 ClipData */
+    @SuppressWarnings("deprecation")
+    private static Uri streamOf(Intent intent) {
+        try {
+            Object extra = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (extra instanceof Uri) {
+                return (Uri) extra;
+            }
+            if (extra instanceof List) {
+                for (Object item : (List<?>) extra) {
+                    if (item instanceof Uri) {
+                        return (Uri) item;
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            // 坏 parcel：当没有处理
+        }
+        // 有些 App（以及系统授权）只认 ClipData：EXTRA_STREAM 没给就读第一个 ClipData 的 Uri
+        try {
+            android.content.ClipData clip = intent.getClipData();
+            if (clip != null && clip.getItemCount() > 0) {
+                return clip.getItemAt(0).getUri();
+            }
+        } catch (RuntimeException e) {
+            // 同上
+        }
+        return null;
     }
 
     @Override
@@ -219,7 +270,7 @@ public class ShelfActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
-    /** 打开一本书的阅读页：PDF 走 PDF 阅读页，CBZ/CBR 漫画走漫画阅读页，其余走文本阅读页 */
+    /** 打开一本书的阅读页：PDF 走 PDF 阅读页，CBZ/CBR 漫画走漫画阅读页，DjVu 走 DjVu 阅读页，其余走文本阅读页 */
     private void openBook(BookService.Book book) {
         if (BookService.isPdfBook(book)) {
             Intent intent = new Intent(ShelfActivity.this, PdfReaderActivity.class);
@@ -229,6 +280,12 @@ public class ShelfActivity extends AppCompatActivity {
         }
         if (BookService.isComicBook(book)) {
             Intent intent = new Intent(ShelfActivity.this, ComicReaderActivity.class);
+            intent.putExtra("bookId", book.mId);
+            startActivity(intent);
+            return;
+        }
+        if (BookService.isDjvuBook(book)) {
+            Intent intent = new Intent(ShelfActivity.this, DjvuReaderActivity.class);
             intent.putExtra("bookId", book.mId);
             startActivity(intent);
             return;
@@ -451,8 +508,12 @@ public class ShelfActivity extends AppCompatActivity {
     /** 后台导入：读文件、解析、落盘都在导入线程，完成后回主线程打开 */
     private void importBook(Uri uri) {
         if (mIsImporting) {
+            // 正在导入上一本时又从微信 / 文件管理器转来一本：排队，等这次收尾再导
+            Log.d(TAG, "importBook: busy, pending " + uri);
+            mPendingUri = uri;
             return;
         }
+        Log.d(TAG, "importBook: start " + uri);
         mIsImporting = true;
         mImportBtn.setEnabled(false);
         mImportBtn.setText(R.string.importing);
@@ -465,23 +526,48 @@ public class ShelfActivity extends AppCompatActivity {
         try {
             String name = getDisplayName(uri);
             temp = copyToTemp(uri);
+            // 微信等 App 给的显示名可能没有扩展名（或干脆查不到，回退成「未知书籍.txt」）：
+            // 按文件头猜一下格式，补上扩展名，否则会被当成纯文本解成乱码
+            boolean unnamed = DEFAULT_BOOK_NAME.equals(name);
+            if (unnamed || BookParser.extOf(name).isEmpty()) {
+                String sniffed = sniffExtension(temp);
+                if (sniffed != null) {
+                    name = stripExtension(name) + "." + sniffed;
+                }
+            }
+            if (unnamed) {
+                // 名字根本查不到（URI 路径里也没有文件名）：顺延成「未知书籍 2.djvu」这类不重名的名字，
+                // 否则所有无名文件都会被当成同一本「未知书籍」而误命中查重
+                name = uniqueUnknownName(name);
+            }
             String title = stripExtension(name);
             String ext = BookParser.extOf(name);
+            // 同一文件已在书架上（同名 + 同体积，且原文件还在）→ 不再导入，直接打开已有条目
+            BookService.Book existing = unnamed ? null : findExisting(name, temp.length());
+            if (existing != null) {
+                runOnUiThread(() -> onImported(existing, true));
+                return;
+            }
             if ("pdf".equals(ext)) {
                 // PDF 不进文本解析：只探一次页数，原文件按 id 存进私有目录，阅读页按页解码
-                BookService.Book book = importPdf(name, title, temp);
-                runOnUiThread(() -> onImported(book));
+                ImportOutcome outcome = importPdf(name, title, temp);
+                runOnUiThread(() -> onImported(outcome.book, outcome.existed));
                 return;
             }
             if ("cbz".equals(ext) || "cbr".equals(ext)) {
                 // 漫画压缩包同理：探一次图片页数，原包存进私有目录，阅读页按页解出图片
-                BookService.Book book = importComic(name, title, temp);
-                runOnUiThread(() -> onImported(book));
+                ImportOutcome outcome = importComic(name, title, temp);
+                runOnUiThread(() -> onImported(outcome.book, outcome.existed));
                 return;
             }
-            Imported imported = parseFile(name, temp);
-            BookService.Book book = saveImported(name, title, temp.length(), imported);
-            runOnUiThread(() -> onImported(book));
+            if ("djvu".equals(ext)) {
+                // DjVu 同理：探一次页数，原文件按 id 存进私有目录，阅读页按页渲染
+                ImportOutcome outcome = importDjvu(name, title, temp);
+                runOnUiThread(() -> onImported(outcome.book, outcome.existed));
+                return;
+            }
+            ImportOutcome outcome = saveImported(name, title, temp.length(), parseFile(name, temp));
+            runOnUiThread(() -> onImported(outcome.book, outcome.existed));
         } catch (IOException e) {
             String message = e.getMessage();
             runOnUiThread(() -> onImportFailed(message));
@@ -505,12 +591,77 @@ public class ShelfActivity extends AppCompatActivity {
     }
 
     /**
+     * 查重：书架上已有同名同体积的条目，而且它的原文件还在 → 返回它（不再导入）。
+     * 老版本把 PDF / 漫画 / DjVu 当文本「假导入」的条目（扩展名对、原文件却没存下）不算，
+     * 照旧走导入流程，由 importPdf 等原地改好。
+     */
+    private BookService.Book findExisting(String name, long size) {
+        synchronized (mBookLock) {
+            BookService.Book dup = mBookService.findDuplicate(name, size);
+            if (dup == null) {
+                return null;
+            }
+            if (BookService.isPdfBook(dup) && !mBookService.hasPdf(dup.mId)) {
+                return null;
+            }
+            if (BookService.isComicBook(dup) && !mBookService.hasComic(dup.mId)) {
+                return null;
+            }
+            if (BookService.isDjvuBook(dup) && !mBookService.hasDjvu(dup.mId)) {
+                return null;
+            }
+            return dup;
+        }
+    }
+
+    /**
+     * 无文件名（回退成「未知书籍.txt」）的文件换个不重名的名字：「未知书籍 2.djvu」「未知书籍 3.djvu」…
+     * 按 baseName 比较（查重用的也是它，会去掉空格）：不重名就说明 importPdf 等内部的查重不会命中，
+     * 不会把书架上原有的「未知书籍」旧条目（比如真导入过的无名 txt）当成同一本覆盖掉。
+     */
+    private String uniqueUnknownName(String name) {
+        String base = stripExtension(name);
+        String ext = BookParser.extOf(name);
+        String suffix = ext.isEmpty() ? "" : "." + ext;
+        synchronized (mBookLock) {
+            List<BookService.Book> books = mBookService.getBooks();
+            for (int i = 1; i < 1000; i++) {
+                String candidate = i == 1 ? base + suffix : base + " " + i + suffix;
+                String candBase = BookService.baseName(candidate);
+                boolean used = false;
+                for (BookService.Book book : books) {
+                    if (candBase.equals(BookService.baseName(book.mFileName))
+                            || candBase.equals(BookService.baseName(book.mTitle))) {
+                        used = true;
+                        break;
+                    }
+                }
+                if (!used) {
+                    return candidate;
+                }
+            }
+        }
+        return base + " " + System.currentTimeMillis() + suffix;
+    }
+
+    /** 导入结果：existed = 查重命中、没导入（书架上原来就有） */
+    private static class ImportOutcome {
+        private final BookService.Book book;
+        private final boolean existed;
+
+        ImportOutcome(BookService.Book book, boolean existed) {
+            this.book = book;
+            this.existed = existed;
+        }
+    }
+
+    /**
      * 导入 PDF：探一次页数，原文件按 id 存到私有目录。
      * 页数先问系统 PdfRenderer（PDFium，和阅读页画图的是同一方），失败再退回自带 PdfDoc。
      * 老的「假导入」条目（以前 PDF 被当文本解成乱码）按同名+同体积查到后原地覆盖：
      * 清掉旧的正文字符数、章节表，改成 PDF 的字段。
      */
-    private BookService.Book importPdf(String name, String title, File temp) throws IOException {
+    private ImportOutcome importPdf(String name, String title, File temp) throws IOException {
         int pageCount = 0;
         PdfPageRenderer renderer = null;
         try {
@@ -542,6 +693,10 @@ public class ShelfActivity extends AppCompatActivity {
         synchronized (mBookLock) {
             long size = temp.length();
             BookService.Book dup = mBookService.findDuplicate(name, size);
+            if (dup != null && mBookService.hasPdf(dup.mId)) {
+                // 书架已有同一本（同名同体积、原文件也在）→ 不再导入
+                return new ImportOutcome(dup, true);
+            }
             BookService.Book book = dup != null ? dup : new BookService.Book();
             if (book.mId == null || book.mId.isEmpty()) {
                 book.mId = BookService.newId();
@@ -568,7 +723,7 @@ public class ShelfActivity extends AppCompatActivity {
             } else {
                 mBookService.addBook(book);
             }
-            return book;
+            return new ImportOutcome(book, false);
         }
     }
 
@@ -577,7 +732,7 @@ public class ShelfActivity extends AppCompatActivity {
      * 页数由 {@link ComicDoc} 数（zip 列条目 / rar 列文件头，不解压），
      * 打不开或没有图片页就抛错让书架提示原因。
      */
-    private BookService.Book importComic(String name, String title, File temp) throws IOException {
+    private ImportOutcome importComic(String name, String title, File temp) throws IOException {
         ComicDoc doc = null;
         int pageCount;
         try {
@@ -598,6 +753,10 @@ public class ShelfActivity extends AppCompatActivity {
         synchronized (mBookLock) {
             long size = temp.length();
             BookService.Book dup = mBookService.findDuplicate(name, size);
+            if (dup != null && mBookService.hasComic(dup.mId)) {
+                // 书架已有同一本 → 不再导入
+                return new ImportOutcome(dup, true);
+            }
             BookService.Book book = dup != null ? dup : new BookService.Book();
             if (book.mId == null || book.mId.isEmpty()) {
                 book.mId = BookService.newId();
@@ -624,15 +783,79 @@ public class ShelfActivity extends AppCompatActivity {
             } else {
                 mBookService.addBook(book);
             }
-            return book;
+            return new ImportOutcome(book, false);
+        }
+    }
+
+    /**
+     * 导入 DjVu：探一次页数，原文件按 id 存到私有目录。
+     * 页数由 {@link DjvuDoc} 数（解析 IFF85 容器与 DIRM 目录，不解码像素），
+     * 打不开或没有页面就抛错让书架提示原因。
+     */
+    private ImportOutcome importDjvu(String name, String title, File temp) throws IOException {
+        DjvuDoc doc = null;
+        int pageCount;
+        try {
+            doc = DjvuDoc.open(temp);
+            pageCount = doc.pageCount();
+        } catch (DjvuDoc.DjvuException e) {
+            String reason = e.getMessage() == null ? "文件已损坏或格式不支持" : e.getMessage();
+            throw new IllegalStateException("这本 " + BookParser.extOf(name).toUpperCase(Locale.ROOT)
+                    + " 文件打不开：" + reason);
+        } finally {
+            if (doc != null) {
+                doc.close();
+            }
+        }
+        if (pageCount <= 0) {
+            throw new IllegalStateException("这本 DjVu 里没有页面，可能不是标准文件");
+        }
+        synchronized (mBookLock) {
+            long size = temp.length();
+            BookService.Book dup = mBookService.findDuplicate(name, size);
+            if (dup != null && mBookService.hasDjvu(dup.mId)) {
+                // 书架已有同一本 → 不再导入
+                return new ImportOutcome(dup, true);
+            }
+            BookService.Book book = dup != null ? dup : new BookService.Book();
+            if (book.mId == null || book.mId.isEmpty()) {
+                book.mId = BookService.newId();
+            }
+            book.mTitle = title;
+            book.mFileName = name;
+            book.mFileSize = size;
+            book.mTotalChars = 0;
+            book.mChapterCount = 0;
+            book.mPageCount = pageCount;
+            book.mTextPath = "";
+            mBookService.saveDjvu(book.mId, temp);
+            // 旧条目的正文与章节表清掉，免得残留占地方
+            File oldText = new File(mBookService.filesDir(), book.mId + ".txt");
+            if (oldText.exists() && !oldText.delete()) {
+                oldText.deleteOnExit();
+            }
+            File oldChapters = new File(mBookService.rootDir(), "chapters_" + book.mId + ".json");
+            if (oldChapters.exists() && !oldChapters.delete()) {
+                oldChapters.deleteOnExit();
+            }
+            if (dup != null) {
+                mBookService.updateBook(book.mId, book.toMap());
+            } else {
+                mBookService.addBook(book);
+            }
+            return new ImportOutcome(book, false);
         }
     }
 
     /** 查重、分配 id、写正文与书目，返回落库后的书 */
-    private BookService.Book saveImported(String name, String title, long size, Imported imported) {
+    private ImportOutcome saveImported(String name, String title, long size, Imported imported) {
         synchronized (mBookLock) {
             BookService.Book dup = mBookService.findDuplicate(name, size);
-            BookService.Book book = dup != null ? dup : new BookService.Book();
+            if (dup != null) {
+                // 书架已有同一本 → 不再导入（不覆盖旧正文与章节）
+                return new ImportOutcome(dup, true);
+            }
+            BookService.Book book = new BookService.Book();
             if (book.mId == null || book.mId.isEmpty()) {
                 // 正文文件按 id 命名，必须先把 id 定下来，否则会写成 null.txt
                 book.mId = BookService.newId();
@@ -645,27 +868,28 @@ public class ShelfActivity extends AppCompatActivity {
             List<Chapter> chapters = ChapterResolver.onImported(mBookService, book.mId,
                     imported.mText, imported.mChapterList);
             book.mChapterCount = chapters.size();
-            if (dup != null) {
-                mBookService.updateBook(book.mId, book.toMap());
-            } else {
-                mBookService.addBook(book);
-            }
-            return book;
+            mBookService.addBook(book);
+            return new ImportOutcome(book, false);
         }
     }
 
-    /** 导入成功：恢复按钮、刷新书架并打开这本书 */
-    private void onImported(BookService.Book book) {
+    /** 导入成功：恢复按钮、刷新书架并打开这本书；existed = 书架已有，没重复导入 */
+    private void onImported(BookService.Book book, boolean existed) {
         if (isFinishing() || isDestroyed()) {
             return;
         }
         mIsImporting = false;
         mImportBtn.setEnabled(true);
         mImportBtn.setText(R.string.import_book);
-        Toast.makeText(this, "已导入：" + book.mTitle, Toast.LENGTH_SHORT).show();
+        if (existed) {
+            Toast.makeText(this, getString(R.string.import_exists, book.mTitle), Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "已导入：" + book.mTitle, Toast.LENGTH_SHORT).show();
+        }
         refresh();
         // 导入完直接打开阅读，和书架点进去是同一条路
         openBook(book);
+        runPendingImport();
     }
 
     /** 导入失败：恢复按钮并提示原因 */
@@ -678,6 +902,16 @@ public class ShelfActivity extends AppCompatActivity {
         mImportBtn.setText(R.string.import_book);
         String reason = message == null || message.isEmpty() ? "文件读不出来" : message;
         Toast.makeText(this, "导入失败：" + reason, Toast.LENGTH_LONG).show();
+        runPendingImport();
+    }
+
+    /** 导入收尾后：如果导入期间又收到了外部 intent，接着导那一个 */
+    private void runPendingImport() {
+        Uri next = mPendingUri;
+        mPendingUri = null;
+        if (next != null) {
+            importBook(next);
+        }
     }
 
     /** 解析结果：全文 + 章节列表 */
@@ -759,6 +993,77 @@ public class ShelfActivity extends AppCompatActivity {
         return TextDecoder.decode(bytes);
     }
 
+    /**
+     * 按文件头魔数猜扩展名（只在显示名没有扩展名 / 查不到名字时用）：
+     * DjVu（AT&T FORM…DJVU/DJVM）、PDF（%PDF-）、CBZ / EPUB（PK 压缩包，靠 zip 目录里的名字区分）、
+     * RAR（Rar!）→ cbr、MOBI（BOOKMOBI @60）→ mobi。猜不出返回 null。
+     */
+    private static String sniffExtension(File file) {
+        byte[] head = new byte[68];
+        int n = 0;
+        try (FileInputStream in = new FileInputStream(file)) {
+            int r = in.read(head);
+            n = Math.max(0, r);
+        } catch (IOException e) {
+            return null;
+        }
+        if (n >= 16 && head[0] == 'A' && head[1] == 'T' && head[2] == '&' && head[3] == 'T'
+                && head[4] == 'F' && head[5] == 'O' && head[6] == 'R' && head[7] == 'M') {
+            // IFF：0..3 "AT&T"、4..7 "FORM"、8..11 长度、12..15 表单类型（DJVU / DJVM）
+            String form = new String(head, 12, 4, java.nio.charset.StandardCharsets.ISO_8859_1);
+            if ("DJVU".equals(form) || "DJVM".equals(form)) {
+                return "djvu";
+            }
+        }
+        if (n >= 5 && head[0] == '%' && head[1] == 'P' && head[2] == 'D' && head[3] == 'F' && head[4] == '-') {
+            return "pdf";
+        }
+        if (n >= 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 3 && head[3] == 4) {
+            return sniffZipKind(file);
+        }
+        if (n >= 4 && head[0] == 'R' && head[1] == 'a' && head[2] == 'r' && head[3] == '!') {
+            return "cbr";
+        }
+        if (n >= 68) {
+            String kind = new String(head, 60, 8, java.nio.charset.StandardCharsets.ISO_8859_1);
+            if ("BOOKMOBI".equals(kind)) {
+                return "mobi";
+            }
+        }
+        return null;
+    }
+
+    /** PK 压缩包：看文件名里有没有 mimetype（epub）或图片条目（cbz） */
+    private static String sniffZipKind(File file) {
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(file)) {
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zip.entries();
+            boolean hasMime = false;
+            boolean hasImage = false;
+            int count = 0;
+            while (en.hasMoreElements() && count < 400) {
+                java.util.zip.ZipEntry e = en.nextElement();
+                String name = e.getName().toLowerCase(Locale.ROOT);
+                count++;
+                if ("mimetype".equals(name)) {
+                    hasMime = true;
+                }
+                if (name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".jpeg")
+                        || name.endsWith(".webp") || name.endsWith(".gif") || name.endsWith(".bmp")) {
+                    hasImage = true;
+                }
+            }
+            if (hasMime) {
+                return "epub";
+            }
+            if (hasImage) {
+                return "cbz";
+            }
+        } catch (IOException | RuntimeException e) {
+            // 不是 zip 或读不了：当猜不出
+        }
+        return null;
+    }
+
     private String getDisplayName(Uri uri) {
         String[] proj = {OpenableColumns.DISPLAY_NAME};
         try (Cursor cursor = getContentResolver().query(uri, proj, null, null, null)) {
@@ -767,12 +1072,65 @@ public class ShelfActivity extends AppCompatActivity {
                 if (idx >= 0) {
                     String name = cursor.getString(idx);
                     if (name != null && !name.isEmpty()) {
-                        return name;
+                        return cleanName(name);
                     }
                 }
             }
+        } catch (RuntimeException e) {
+            // 微信等 App 的 content provider 可能不支持 query，或查询时抛异常：下面按 URI 路径兜底
+            Log.w(TAG, "query display name failed: " + e);
+        }
+        // 查不到 DISPLAY_NAME：从 URI 路径末段取文件名（URL 解码后）
+        String fallback = nameFromUri(uri);
+        if (fallback != null && !fallback.isEmpty()) {
+            return cleanName(fallback);
         }
         return DEFAULT_BOOK_NAME;
+    }
+
+    /** 从 content:// / file:// URI 的路径里猜文件名：末段 → 再往前的段（跳过纯数字段） */
+    private static String nameFromUri(Uri uri) {
+        if (uri == null) {
+            return null;
+        }
+        List<String> segments = uri.getPathSegments();
+        if (segments == null) {
+            return null;
+        }
+        for (int i = segments.size() - 1; i >= 0; i--) {
+            String seg = segments.get(i);
+            if (seg == null || seg.isEmpty()) {
+                continue;
+            }
+            String decoded = Uri.decode(seg);
+            if (decoded.indexOf('.') > 0) {
+                return decoded;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 规范化外部传进来的文件名：
+     * 去掉路径前缀（有些 App 给 /storage/.../x.pdf 这种完整路径）、
+     * 去掉微信常见的「0@」编号前缀（0@/xxx/书名.pdf 或 0@书名.pdf），
+     * 去掉控制字符与换行。
+     */
+    private static String cleanName(String name) {
+        String s = name.replace('\u0000', ' ').trim();
+        int slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+        if (slash >= 0 && slash < s.length() - 1) {
+            s = s.substring(slash + 1).trim();
+        }
+        // 微信「用其他应用打开」的显示名偶尔带 "0@" / "1@" 前缀
+        if (s.length() > 2 && s.charAt(1) == '@' && Character.isDigit(s.charAt(0))) {
+            s = s.substring(2).trim();
+            slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+            if (slash >= 0 && slash < s.length() - 1) {
+                s = s.substring(slash + 1).trim();
+            }
+        }
+        return s.isEmpty() ? DEFAULT_BOOK_NAME : s;
     }
 
     private static String stripExtension(String name) {

@@ -2,9 +2,37 @@
 
 由微信小程序「嘟嘟注音工坊」移植而来。**小程序项目保留在 `D:\workbuddy\小程序\嘟嘟阅读`，两边独立、互不影响。**
 
-## 当前状态（v1.9.8 正式版，2027-01-02）
+## 当前状态（v1.9.9 正式版，2027-01-02）
 
-`bash tools/check.sh` 全绿（10 套 / 2864 条 + PdfCheck 24 条 + FrameCheck 109 条 + Comic c heck 36 条，失败 0）。v1.9.8 新增 **CBZ / CBR 漫画**阅读：把 zip（CBZ）或 rar（CBR，RAR4 / RAR5）压缩包里的图片按文件名自然排序当「页」，复用 PDF 阅读页的整页位图 + 缩放平移 + 顶栏 / 底栏骨架；CBR 用改过源码的 junrar 8.1.2（`app/libs/junrar-android-8.1.2.jar`，去掉了 API 26 引用以保住 minSdk 24）；其余同 v1.9.7。
+`bash tools/check.sh` 全绿（10 套 / 2864 条 + PdfCheck 24 条 + FrameCheck 109 条 + Comic c heck 36 条 + DjvuCheck 59 条，失败 0）。v1.9.9 三件事：**DjVu 格式**（纯 Java 解码器 `DjvuDoc`，整页位图阅读，复用 PDF 阅读页）、**微信文件直达**（`ACTION_VIEW` + `ACTION_SEND` 双入口、ClipData 兜底、`ShelfActivity` 改 `singleTask`、无文件名时按魔数嗅探格式并顺延命名）、**同文件已在书架上就不再导入**（提示「已在书架上：书名」并直接打开原条目）。
+
+### v1.9.9 变更（2027-01-02）
+
+- **起因**：用户「希望能在手机上方便打开微信上的文件（比如微信文件传输助手或者其它微信对话)。另继续增加支持DjVu格式。如果同一文件已经在书架上就不要再导入」
+- **新增 `service/DjvuDoc.java`**（纯 Java，可进自检）：移植自 obulat/go-djvu（MIT），IFF85 容器、INFO、DIRM（bundled 多页 DJVM）、INCL 共享字典、Z´-coder、BZZ、JB2 位图掩码、IW44 小波（背景 / 前景层）、FGbz 调色板、渲染（放大 / 缩小 / gamma / 旋转）；对外 `open(File)` / `pageCount()` / `pageInfo(i)` / `renderPage(i, w, h)` / `Image.toArgb()`；不支持间接多文件文档与 BGjp / FGjp / BG2k / FG2k / Smmr 层（明确抛 `DjvuException`）。逐像素与 Go 版对比 84 张 PNG 零差异
+- **新增 `ui/DjvuReaderActivity.java`**：复用 `activity_pdf_reader.xml` 全部 id 与 `PdfPageView`、`PillButton`、`BatteryView`、`FlowBarLayout`；`mModeBtn` 隐藏（DjVu 没有「去留白」）；单线程 `djvu-decode` 按需解当前页；目标位图长边 `min(MAX_BITMAP_SIDE=2200, max(1400, 屏幕长边))`，按 `pageInfo` 宽高比算 w/h，`renderPage` → `Bitmap.createBitmap(w,h,ARGB_8888)` + `setPixels(toArgb())`；进度按页号存 `Progress`；顶栏「上一页 / 下一页 / 跳页」，点左 / 右 / 中与 PDF 同一套手势
+- **`service/BookService.java`**：新增 `djvuFileOf(id)`（`files/<id>.djvu`）、`saveDjvu(id, source)`（流式 `.djvu.tmp` 再 rename）、`hasDjvu(id)`、`isDjvuBook(book)`；`isPageBook` 含 djvu；`shelfMeta` 对 DjVu 显示 `N 页`（页数 0 显示 `DJVU`）；`removeBook` 清 `.djvu` / `.djvu.tmp`；`findDuplicate(fileName, size)` 改按 `baseName`（去扩展名、去书名号空白、小写）+ 体积比对
+- **`ui/ShelfActivity.java`**：
+  - **查重跳过**：新增 `ImportOutcome{book, existed}`；`findExisting(name, size)` 先 `findDuplicate` 再校验原文件还在（pdf→`hasPdf`、漫画→`hasComic`、djvu→`hasDjvu`）；`importPdf` / `importComic` / `importDjvu` 加锁后再查一次；`saveImported` 命中 dup 直接返回 `existed=true`；`onImported(book, existed)` 用 `R.string.import_exists`（「已在书架上：%1$s」）提示并 `openBook(book)`，不再覆盖旧副本
+  - **微信 / 其他应用入口**：`handleOpenIntent` 接 `ACTION_VIEW`（`getData()`）与 `ACTION_SEND`（`streamOf(intent)`：`EXTRA_STREAM` 的 Uri / List，末尾新增 `ClipData` 兜底）；去抖：同 uri 字符串且 `elapsedRealtime() - mLastOpenAt < 1500` 才忽略；导入中收到新 intent 存 `mPendingUri`，收尾后 `runPendingImport()` 接着导
+  - **文件名兜底**：`getDisplayName` 的 query 包 try/catch `RuntimeException`；`nameFromUri(uri)`（pathSegments 末尾往前找含 `.` 的段并 `Uri.decode`）；`cleanName(name)`（去 NUL、去路径前缀、去 `0@` / `1@` 前缀）；空则 `DEFAULT_BOOK_NAME = "未知书籍.txt"`
+  - **无文件名唯一化**：`uniqueUnknownName(name)` 顺延「未知书籍 2.djvu」「未知书籍 3.djvu」…（按 `BookService.baseName` 对比书架上所有 `mFileName` 与 `mTitle`）；`unnamed` 时跳过 `findExisting`，避免所有无名文件互相误判为同一本
+  - **魔数嗅探** `sniffExtension(File)`：`AT&T FORM` + **偏移 12** 的 `DJVU` / `DJVM` → djvu；`%PDF-` → pdf；`PK\x03\x04` → `sniffZipKind`（ZipFile 遍历：有 `mimetype` → epub，有图片后缀 → cbz）；`Rar!` → cbr；偏移 60 为 `BOOKMOBI` → mobi。在 `runImport` 中 `unnamed || BookParser.extOf(name).isEmpty()` 时调用，只改扩展名不动文件名
+  - `openBook` 加 `isDjvuBook` → `DjvuReaderActivity`；文件选择器 MIME 加 4 个 djvu MIME；`ABOUT_LICENSES` 加 go-djvu（MIT）
+- **`res/values/strings.xml`**：新增 `djvu_loading`、`djvu_open_failed`、`djvu_no_page`、`djvu_reimport`、`djvu_unknown_error`、`import_exists`
+- **`AndroidManifest.xml`**：`ShelfActivity` 加 `android:launchMode="singleTask"`；VIEW filter 加 `image/vnd.djvu`、`image/x-djvu`、`application/x-djvu`、`application/vnd.djvu`；新增 `ACTION_SEND` filter（18 个 MIME，不含 zip / rar）；注册 `DjvuReaderActivity`（exported=false）
+- **`tools/make-djvu.js`**（19.5 KB）：`ZpEnc`、`BzzEnc`、`Jb2Enc`、`IwComp`、IFF 工具；`node tools/make-djvu.js` 生成 `build/samples/`：`sample.djvu`（58 B 黑块 20×30@(10,20)）、`sample-gray.djvu`（78 B 灰底 0x7f）、`sample-palette.djvu`（112 B 红块 + 蓝块）、`sample-rot180.djvu`、`sample-multi.djvu`（232 B 3 页 DJVM）、`broken.djvu`、`broken-trunc.djvu`
+- **新增 `tools/DjvuCheck.java`**：59 条断言——像素 / 尺寸 / DPI / 旋转 / 多页 / 坏包 / `isDjvuBook` / `isPageBook` / `shelfMeta` / `saveDjvu` / `hasDjvu` / `findDuplicate` / `removeBook`
+- **`tools/check.sh`**：新增 `5e. 生成 DjVu 测试样本`；编译清单加 `DjvuDoc.java`；跑 `DjvuCheck build/samples`
+- **小米平板 6 Max 14 真机（`256070d9`，Android 15，横屏 2880×1800）v1.9.9 验证**：
+  - `am start -a android.intent.action.VIEW -d 'content://media/external/file/<id>' -t application/octet-stream --grant-read-uri-permission -n com.dudu.reader/.ui.ShelfActivity`（`content query --uri content://media/external/file --projection _id:_display_name --where "_display_name LIKE '%final_check%'"` 取 id）→ 日志 `onNewIntent` → `open intent` → `importBook: start` → 进 `DjvuReaderActivity`，截图 `1/3 · 33.3%`、白底黑块；返回书架条目「final_check · 3 页 · 33.3% · DJVU」
+  - 同一 URI 第二次触发（App 在前台）→ `onNewIntent` 正常回调，Toast「已在书架上：final_check」，直接进阅读页，书架仍只有 1 条
+  - 无扩展名文件（`/data/local/tmp/noext4` = sample-gray）→ 嗅探成 djvu 进 `DjvuReaderActivity`（灰底黑块）；noext5 → 「未知书籍 3」；无扩展名 pdf → 「未知书籍 4 · 3 页 · PDF」；cbz → 「未知书籍 5 · 3 页 · CBZ」；epub → 「未知书籍 6 · 3 章 · EPUB」，各走对应阅读页
+  - `ACTION_SEND` 用 `file:///data/local/tmp/xxx.djvu` 验证通过（`am start -a android.intent.action.SEND -t application/octet-stream --eu android.intent.extra.STREAM file:///data/local/tmp/xxx.djvu -n com.dudu.reader/.ui.ShelfActivity`）；SEND 带 media content URI 时 shell 授权不生效（`com.dudu.reader has no access to content://media/...`），真微信手点 content URI 未实测
+  - 测完清理：删 final_check 条目、`/sdcard/Download/final_check.djvu`（并 `content delete` 清媒体库记录）、`/data/local/tmp` 测试文件，书架恢复为 覆汉 / 印度对华战争 / 大国航空
+  - **坑**：`sniffExtension` 最初读偏移 8 的「表单类型」（实际是长度 `0x00000042`）导致无扩展名 djvu 恒判 null，应为偏移 12；`ShelfActivity` 原 `launchMode="standard"` 时任务根 intent 与后来 intent `filterEquals` 系统只把任务提到前台、**不调 `onNewIntent`** 且会新建第二个 ShelfActivity 实例，改 `singleTask` 后正常；`am start` 模拟 `content://com.android.externalstorage.documents/...` 报 `SecurityException: UID 2000 does not have permission`，改用 MediaStore 的 `content://media/external/file/<id>` 可读
+- **未验证**：Leaf3（`6D6B80DF`）、HONOR 300 Pro（`AB8DUT4B20000347`）离线未装 v1.9.9；真微信「用其他应用打开 / 发送到其他应用」手点（`content://com.tencent.mm.external.fileprovider/...`）未实测
+- **版本**：`versionCode 29` / `versionName 1.9.9`，release 包 42,969,880 B，md5 `22399185f1590f843a1cb143ff90bfaa`，sha256 `1b8f8bce0b335d5b263943bde7441fe17fe0b2652169a348606ee8258a6ffabc`
 
 ### v1.9.8 变更（2027-01-02）
 

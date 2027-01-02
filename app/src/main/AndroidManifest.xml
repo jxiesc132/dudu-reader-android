@@ -28,6 +28,7 @@
         <activity
             android:name=".ui.ShelfActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -36,7 +37,9 @@
             <!-- 从文件管理器 / 其他 App「用其他应用打开」导入书籍。
                  FB2 等格式系统没注册 MIME，被识别成 application/octet-stream，
                  在系统文件选择器里选不到，只能走这条入口；进 App 后按扩展名分派。
-                 只列电子书相关的 MIME（含 octet-stream 兜底），不抢图片 / 视频的打开方式。 -->
+                 只列电子书相关的 MIME（含 octet-stream 兜底），不抢图片 / 视频的打开方式。
+                 微信「用其他应用打开」会给 content://com.tencent.mm.external.fileprovider/... ，
+                 未知扩展名（.djvu / .cbz / .epub 等）一律报 application/octet-stream。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -59,6 +62,34 @@
                 <data android:mimeType="application/vnd.comicbook-rar" />
                 <data android:mimeType="application/x-cbz" />
                 <data android:mimeType="application/x-cbr" />
+                <data android:mimeType="image/vnd.djvu" />
+                <data android:mimeType="image/x-djvu" />
+                <data android:mimeType="application/x-djvu" />
+                <data android:mimeType="application/vnd.djvu" />
+            </intent-filter>
+            <!-- 微信 / QQ 等「转发到其他应用」用 ACTION_SEND + EXTRA_STREAM 传文件，
+                 和 VIEW 一样按扩展名分派导入。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/x-fictionbook+xml" />
+                <data android:mimeType="application/x-mobipocket-ebook" />
+                <data android:mimeType="application/vnd.amazon.ebook" />
+                <data android:mimeType="application/vnd.oasis.opendocument.text" />
+                <data android:mimeType="application/rtf" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/vnd.comicbook-rar" />
+                <data android:mimeType="application/x-cbz" />
+                <data android:mimeType="application/x-cbr" />
+                <data android:mimeType="image/vnd.djvu" />
+                <data android:mimeType="image/x-djvu" />
+                <data android:mimeType="application/x-djvu" />
+                <data android:mimeType="application/vnd.djvu" />
             </intent-filter>
         </activity>
 
@@ -74,6 +105,11 @@
 
         <activity
             android:name=".ui.ComicReaderActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+
+        <activity
+            android:name=".ui.DjvuReaderActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
 

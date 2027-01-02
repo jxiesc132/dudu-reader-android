@@ -86,4 +86,10 @@
     <string name="comic_no_page">这一页没有可显示的图片</string>
     <string name="comic_reimport">漫画文件丢了，请重新导入这本书</string>
     <string name="comic_unknown_error">文件已损坏或格式不支持</string>
+    <string name="djvu_loading">正在打开 DjVu…</string>
+    <string name="djvu_open_failed">这本 DjVu 打不开：%1$s</string>
+    <string name="djvu_no_page">这本 DjVu 里没有页面</string>
+    <string name="djvu_reimport">DjVu 文件丢了，请重新导入这本书</string>
+    <string name="djvu_unknown_error">文件已损坏或格式不支持</string>
+    <string name="import_exists">已在书架上：%1$s</string>
 </resources>

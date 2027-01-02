@@ -474,6 +474,8 @@ public class BookService {
         deleteQuietly(new File(filesDir(), id + ".pdf.tmp"));
         deleteQuietly(new File(filesDir(), id + ".comic"));
         deleteQuietly(new File(filesDir(), id + ".comic.tmp"));
+        deleteQuietly(new File(filesDir(), id + ".djvu"));
+        deleteQuietly(new File(filesDir(), id + ".djvu.tmp"));
     }
 
     private static void deleteQuietly(File file) {
@@ -722,6 +724,44 @@ public class BookService {
         return comicFileOf(bookId).isFile();
     }
 
+    /** DjVu 原文件在私有目录里的路径：files/&lt;id&gt;.djvu（按 id 存，扩展名固定 .djvu） */
+    public File djvuFileOf(String bookId) {
+        return new File(filesDir(), bookId + ".djvu");
+    }
+
+    /** 把导入的 DjVu 文件拷进私有目录（流式，不整本进内存），返回落盘后的文件；失败抛 IOException */
+    public File saveDjvu(String bookId, File source) throws IOException {
+        FileIo.ensureDir(filesDir());
+        File dst = djvuFileOf(bookId);
+        File tmp = new File(filesDir(), bookId + ".djvu.tmp");
+        try (java.io.InputStream in = new java.io.FileInputStream(source);
+             FileOutputStream out = new FileOutputStream(tmp)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+        }
+        if (dst.exists() && !dst.delete()) {
+            // 旧文件删不掉时直接覆盖写也行，下面 renameTo 失败再兜底
+        }
+        if (!tmp.renameTo(dst)) {
+            // 个别文件系统 rename 不能覆盖：先删目标再试
+            if (dst.exists()) {
+                dst.delete();
+            }
+            if (!tmp.renameTo(dst)) {
+                throw new IOException("DjVu 文件落盘失败");
+            }
+        }
+        return dst;
+    }
+
+    /** 是否已保存过该书的 DjVu 原文件 */
+    public boolean hasDjvu(String bookId) {
+        return djvuFileOf(bookId).isFile();
+    }
+
     /** 按 UTF-8 流式保存正文到 app 私有目录，返回路径 */
     public String saveBookText(String bookId, String text) {
         try {
@@ -857,11 +897,11 @@ public class BookService {
         return ext.isEmpty() ? "" : ext.toUpperCase(Locale.ROOT);
     }
 
-    /** 书架卡片副标题：章数 · 进度 · 格式 · 分类（没分类时不带分类）；PDF 与漫画用「N 页」代替章数 */
+    /** 书架卡片副标题：章数 · 进度 · 格式 · 分类（没分类时不带分类）；PDF、漫画与 DjVu 用「N 页」代替章数 */
     public static String shelfMeta(Book book) {
         String head = isPageBook(book)
                 ? (book.mPageCount > 0 ? book.mPageCount + " 页"
-                        : (isComicBook(book) ? formatOf(book.mFileName) : "PDF"))
+                        : (isPdfBook(book) ? "PDF" : formatOf(book.mFileName)))
                 : book.mChapterCount + " 章";
         String meta = head + " · " + book.mProgressText;
         String format = formatOf(book.mFileName);
@@ -886,9 +926,14 @@ public class BookService {
         return "cbz".equals(ext) || "cbr".equals(ext);
     }
 
-    /** 是否「按页翻」的书：PDF 与 CBZ/CBR 漫画 */
+    /** 是否 DjVu 书（按文件名扩展名判断） */
+    public static boolean isDjvuBook(Book book) {
+        return book != null && "djvu".equals(BookParser.extOf(book.mFileName));
+    }
+
+    /** 是否「按页翻」的书：PDF、CBZ/CBR 漫画与 DjVu */
     public static boolean isPageBook(Book book) {
-        return isPdfBook(book) || isComicBook(book);
+        return isPdfBook(book) || isComicBook(book) || isDjvuBook(book);
     }
 
     /**
